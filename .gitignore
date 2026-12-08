@@ -1,0 +1,59 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Build and packaging
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+credentials/
+
+# Logs and temporary output
+*.log
+*.tmp
+*.temp
+
+# Forensic evidence: keep raw evidence out of normal source commits.
+# Use a controlled evidence store and document hashes/provenance separately.
+evidence/
+*.evtx
+*.etl
+*.dmp
+*.pcap
+*.pcapng
+
+# Generated investigation output (review before intentionally versioning)
+reports/generated/
+output/
+tmp/
+temp/
