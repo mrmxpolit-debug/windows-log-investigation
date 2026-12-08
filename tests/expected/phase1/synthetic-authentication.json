@@ -1,0 +1,33 @@
+{
+  "event_id": "4624",
+  "record_id": "3001",
+  "timestamp": "2026-01-15T12:00:00+02:00",
+  "timestamp_utc": "2026-01-15T10:00:00Z",
+  "provider": "Microsoft-Windows-Security-Auditing",
+  "channel": "Security",
+  "computer": "SYNTHETIC-PC",
+  "host": "synthetic-pc",
+  "user_sid": "S-1-5-21-100-200-300-1003",
+  "user_name": "analyst2",
+  "domain": "SYNTHETIC",
+  "process_name": null,
+  "process_path": null,
+  "process_id": null,
+  "parent_process_id": null,
+  "command_line": null,
+  "event_data": {
+    "SubjectUserSid": "S-1-5-18",
+    "SubjectUserName": "SYNTHETIC-PC$",
+    "SubjectDomainName": "SYNTHETIC",
+    "SubjectLogonId": "0x00000000000003e7",
+    "TargetUserSid": "S-1-5-21-100-200-300-1003",
+    "TargetUserName": "analyst2",
+    "TargetDomainName": "SYNTHETIC",
+    "TargetLogonId": "0x0000000000022222",
+    "LogonType": "3",
+    "IpAddress": "192.0.2.10"
+  },
+  "user_data": null,
+  "source_file": "synthetic-authentication.xml",
+  "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+}

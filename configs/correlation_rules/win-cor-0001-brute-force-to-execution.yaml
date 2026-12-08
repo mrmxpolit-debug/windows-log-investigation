@@ -1,0 +1,32 @@
+# Correlation Rule: Brute Force → Process Execution Chain
+# Links repeated failed logons (T1110) to subsequent process execution (T1059)
+# on the same host within a time window.
+
+type: "correlation"
+id: "win-cor-0001"
+title: "Brute Force to Process Execution Chain"
+description: "Correlates brute force logon attempts (win-sec-0001/win-sec-0002) with subsequent suspicious process execution (win-sec-0003) on the same host, indicating potential credential theft followed by execution."
+strategy: "configurable_rule_based"
+condition:
+  or:
+    - field: "rule_id"
+      operator: "=="
+      value: "win-sec-0001"
+    - field: "rule_id"
+      operator: "=="
+      value: "win-sec-0002"
+    - field: "rule_id"
+      operator: "=="
+      value: "win-sec-0003"
+min_findings: 2
+max_time_window_minutes: 30
+required_tactics:
+  - "Credential Access"
+  - "Execution"
+required_techniques: []
+severity: "HIGH"
+confidence: "LIKELY"
+is_active: true
+author: "Phase 3.1 Correlation Engine"
+created_at: "2026-11-20T00:00:00+00:00"
+version: "1.0"

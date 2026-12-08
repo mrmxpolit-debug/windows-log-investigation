@@ -1,0 +1,38 @@
+id: win-sec-0008
+title: Scheduled Task Created
+description: >
+  Detects creation of a scheduled task (Event ID 4698). Scheduled tasks are
+  a common persistence mechanism. All task creation events should be reviewed
+  for unexpected task names, executables, or trigger times.
+  Limitation: Legitimate software installation and system management create
+  scheduled tasks frequently. This rule is a starting point for identifying
+  unexpected or malicious tasks; correlation with process creation events
+  and task name analysis is recommended.
+rule_class: persistence
+severity: medium
+confidence: possible
+source_mode: offline_evtx
+is_active: true
+
+conditions:
+  and:
+    - field: event_id
+      operator: "=="
+      value: "4698"
+
+mitre:
+  tactic: Persistence
+  technique_id: T1053.005
+  technique_name: Scheduled Task/Job - Scheduled Task
+
+metadata:
+  author: Windows Log Investigation Platform
+  version: 1.0.0
+  tags:
+    - persistence
+    - scheduled_task
+    - lateral_movement
+  log_source: Security
+  event_id: [4698]
+  references:
+    - https://attack.mitre.org/techniques/T1053/005/

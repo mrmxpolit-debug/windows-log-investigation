@@ -1,0 +1,45 @@
+id: win-sec-0001
+title: Repeated Failed Logon (Brute Force)
+description: >
+  Detects five or more failed logon attempts (Event ID 4625) for the same
+  account on the same computer within a 10-minute window. A single failed
+  logon is expected; repeated failures indicate a brute-force or password-
+  spray attempt.
+  Limitation: This rule requires 4625 events with SubjectUserName populated.
+  Network logon failures from anonymous sessions may appear without a
+  username.
+rule_class: brute_force
+severity: high
+confidence: likely
+source_mode: offline_evtx
+is_active: true
+
+conditions:
+  and:
+    - field: event_id
+      operator: "=="
+      value: "4625"
+
+threshold:
+  count: 5
+  time_window_minutes: 10
+  group_by:
+    - event_data.TargetUserName
+    - computer
+
+mitre:
+  tactic: Credential Access
+  technique_id: T1110
+  technique_name: Brute Force
+
+metadata:
+  author: Windows Log Investigation Platform
+  version: 1.0.0
+  tags:
+    - brute_force
+    - authentication
+    - credential_access
+  log_source: Security
+  event_id: [4625]
+  references:
+    - https://attack.mitre.org/techniques/T1110/

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SYNTHETIC FIXTURE - not real forensic evidence. -->
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-Security-Auditing"/>
+    <EventID>4624</EventID>
+    <EventRecordID>3001</EventRecordID>
+    <Channel>Security</Channel>
+    <Computer>SYNTHETIC-PC</Computer>
+    <TimeCreated SystemTime="2026-01-15T12:00:00+02:00"/>
+    <Security UserID="S-1-5-18"/>
+  </System>
+  <EventData>
+    <Data Name="SubjectUserSid">S-1-5-18</Data>
+    <Data Name="SubjectUserName">SYNTHETIC-PC$</Data>
+    <Data Name="SubjectDomainName">SYNTHETIC</Data>
+    <Data Name="SubjectLogonId">0x00000000000003e7</Data>
+    <Data Name="TargetUserSid">S-1-5-21-100-200-300-1003</Data>
+    <Data Name="TargetUserName">analyst2</Data>
+    <Data Name="TargetDomainName">SYNTHETIC</Data>
+    <Data Name="TargetLogonId">0x0000000000022222</Data>
+    <Data Name="LogonType">3</Data>
+    <Data Name="IpAddress">192.0.2.10</Data>
+  </EventData>
+</Event>

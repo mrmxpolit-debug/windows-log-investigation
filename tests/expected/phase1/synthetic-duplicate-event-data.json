@@ -1,0 +1,28 @@
+{
+  "event_id": "4103",
+  "record_id": "5001",
+  "timestamp": "2026-01-15T13:00:00Z",
+  "timestamp_utc": "2026-01-15T13:00:00Z",
+  "provider": "Synthetic-Provider",
+  "channel": "Microsoft-Windows-PowerShell/Operational",
+  "computer": "SYNTHETIC-PC",
+  "host": "synthetic-pc",
+  "user_sid": "S-1-5-21-100-200-300-1004",
+  "user_name": null,
+  "domain": null,
+  "process_name": null,
+  "process_path": null,
+  "process_id": null,
+  "parent_process_id": null,
+  "command_line": null,
+  "event_data": {
+    "Repeated": [
+      "first",
+      "second"
+    ],
+    "Single": "only"
+  },
+  "user_data": null,
+  "source_file": "synthetic-duplicate-event-data.xml",
+  "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+}

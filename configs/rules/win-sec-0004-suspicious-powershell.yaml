@@ -1,0 +1,65 @@
+id: win-sec-0004
+title: Suspicious PowerShell Script Block
+description: >
+  Detects PowerShell script block logging events (Event ID 4104) that contain
+  strings associated with attacker tooling, encoded commands, or in-memory
+  execution techniques. Covered keywords: Invoke-Expression, IEX,
+  FromBase64String, DownloadString, Net.WebClient, Invoke-Mimikatz,
+  Invoke-Shellcode, AmsiUtils, System.Reflection.Assembly.
+  Limitation: Legitimate administration scripts may trigger this rule.
+  Treat as an indicator requiring further investigation, not as conclusive
+  evidence of compromise.
+rule_class: execution
+severity: high
+confidence: possible
+source_mode: offline_evtx
+is_active: true
+
+conditions:
+  and:
+    - field: event_id
+      operator: "=="
+      value: "4104"
+    - or:
+        - field: event_data.ScriptBlockText
+          operator: contains
+          value: Invoke-Expression
+        - field: event_data.ScriptBlockText
+          operator: contains
+          value: FromBase64String
+        - field: event_data.ScriptBlockText
+          operator: contains
+          value: DownloadString
+        - field: event_data.ScriptBlockText
+          operator: contains
+          value: Net.WebClient
+        - field: event_data.ScriptBlockText
+          operator: contains
+          value: Invoke-Mimikatz
+        - field: event_data.ScriptBlockText
+          operator: contains
+          value: Invoke-Shellcode
+        - field: event_data.ScriptBlockText
+          operator: contains
+          value: AmsiUtils
+        - field: event_data.ScriptBlockText
+          operator: contains
+          value: System.Reflection.Assembly
+
+mitre:
+  tactic: Execution
+  technique_id: T1059.001
+  technique_name: Command and Scripting Interpreter - PowerShell
+
+metadata:
+  author: Windows Log Investigation Platform
+  version: 1.0.0
+  tags:
+    - execution
+    - powershell
+    - script_block
+    - evasion
+  log_source: Microsoft-Windows-PowerShell/Operational
+  event_id: [4104]
+  references:
+    - https://attack.mitre.org/techniques/T1059/001/

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SYNTHETIC FIXTURE - not real forensic evidence. -->
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Synthetic-Provider"/>
+    <EventID>9999</EventID>
+    <EventRecordID>4001</EventRecordID>
+    <Channel>Application</Channel>
+  </System>
+  <EventData>
+    <Data Name="Foo">bar</Data>
+  </EventData>
+</Event>

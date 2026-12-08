@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/schemas/normalized_event.schema.json",
+  "title": "Normalized Windows Event",
+  "description": "Stable machine-readable representation of one Windows event. Identifier fields are preserved as source text. Timestamp is the original source value; timestamp_utc is an ISO 8601 UTC rendering when the source carries an explicit offset.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event_id",
+    "record_id",
+    "timestamp",
+    "timestamp_utc",
+    "provider",
+    "channel",
+    "computer",
+    "host",
+    "user_sid",
+    "user_name",
+    "domain",
+    "process_name",
+    "process_path",
+    "process_id",
+    "parent_process_id",
+    "command_line",
+    "event_data",
+    "user_data",
+    "source_file",
+    "source_sha256"
+  ],
+  "properties": {
+    "event_id": {
+      "type": ["string", "null"],
+      "description": "Windows EventID exactly as represented in the source XML."
+    },
+    "record_id": {
+      "type": ["string", "null"],
+      "description": "Windows EventRecordID exactly as represented in the source XML."
+    },
+    "timestamp": {
+      "type": ["string", "null"],
+      "description": "Original System/TimeCreated/@SystemTime value; never rewritten."
+    },
+    "timestamp_utc": {
+      "type": ["string", "null"],
+      "format": "date-time",
+      "description": "ISO 8601 UTC conversion. Null when the original timestamp is missing or has no explicit timezone."
+    },
+    "provider": {
+      "type": ["string", "null"],
+      "description": "System/Provider/@Name."
+    },
+    "channel": {
+      "type": ["string", "null"],
+      "description": "System/Channel."
+    },
+    "computer": {
+      "type": ["string", "null"],
+      "description": "Original System/Computer value. Authoritative host field."
+    },
+    "host": {
+      "type": ["string", "null"],
+      "description": "Canonical host representation: computer lowercased. Null when computer is unavailable."
+    },
+    "user_sid": {
+      "type": ["string", "null"],
+      "description": "SID from the most relevant event-specific field, or System/Security/@UserID. Unresolved SIDs are preserved, never looked up."
+    },
+    "user_name": {
+      "type": ["string", "null"],
+      "description": "Account name from event data. Null when the source does not provide it; never inferred from a SID."
+    },
+    "domain": {
+      "type": ["string", "null"],
+      "description": "Account domain from event data. Null when unavailable."
+    },
+    "process_name": {
+      "type": ["string", "null"],
+      "description": "Basename of process_path. Null when no process path is available."
+    },
+    "process_path": {
+      "type": ["string", "null"],
+      "description": "Process image/path from actual event fields (for 4688: NewProcessName)."
+    },
+    "process_id": {
+      "type": ["string", "null"],
+      "description": "Process identifier as source text (for 4688: NewProcessId), preserving hexadecimal form."
+    },
+    "parent_process_id": {
+      "type": ["string", "null"],
+      "description": "Parent/creator process identifier as source text. For 4688 this maps from ProcessId when ParentProcessId is absent."
+    },
+    "command_line": {
+      "type": ["string", "null"],
+      "description": "Command line from actual event fields (for 4688: CommandLine, with ProcessCommandLine accepted as a legacy variation)."
+    },
+    "event_data": {
+      "type": "object",
+      "description": "EventData/Data values. Duplicate Name attributes become arrays in source order. Missing values become an empty object.",
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "user_data": {
+      "type": ["object", "null"],
+      "description": "Extracted UserData tree. Null when the event has no UserData element.",
+      "additionalProperties": {
+        "$ref": "#/$defs/userDataValue"
+      }
+    },
+    "source_file": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Provenance: source file name or path supplied by the caller."
+    },
+    "source_sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{64}$",
+      "description": "Provenance: SHA-256 digest of the source evidence file."
+    }
+  },
+  "$defs": {
+    "userDataValue": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/userDataValue"
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/userDataValue"
+          }
+        }
+      ]
+    }
+  }
+}

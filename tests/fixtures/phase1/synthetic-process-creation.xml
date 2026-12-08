@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SYNTHETIC FIXTURE - not real forensic evidence. -->
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Microsoft-Windows-Security-Auditing"/>
+    <EventID>4688</EventID>
+    <EventRecordID>1001</EventRecordID>
+    <Channel>Security</Channel>
+    <Computer>SYNTHETIC-PC</Computer>
+    <TimeCreated SystemTime="2026-01-15T10:30:00.1234567Z"/>
+    <Security UserID="S-1-5-18"/>
+  </System>
+  <EventData>
+    <Data Name="SubjectUserSid">S-1-5-21-100-200-300-1001</Data>
+    <Data Name="SubjectUserName">analyst</Data>
+    <Data Name="SubjectDomainName">SYNTHETIC</Data>
+    <Data Name="SubjectLogonId">0x0000000000012345</Data>
+    <Data Name="NewProcessId">0x0000000000001a2b</Data>
+    <Data Name="NewProcessName">C:\Windows\System32\cmd.exe</Data>
+    <Data Name="TokenElevationType">%%1936</Data>
+    <Data Name="ProcessId">0x0000000000000abc</Data>
+    <Data Name="CommandLine">cmd.exe /c echo synthetic</Data>
+    <Data Name="TargetUserSid">S-1-5-21-100-200-300-1001</Data>
+    <Data Name="TargetUserName">analyst</Data>
+    <Data Name="TargetDomainName">SYNTHETIC</Data>
+    <Data Name="TargetLogonId">0x0000000000012345</Data>
+    <Data Name="ParentProcessName">C:\Windows\explorer.exe</Data>
+    <Data Name="MandatoryLabel">S-1-16-8192</Data>
+  </EventData>
+</Event>

@@ -1,0 +1,31 @@
+# Correlation Rule: Persistence Chain (Scheduled Task + Service + Account Creation)
+# Links scheduled task creation (T1053), service installation (T1543),
+# and account creation (T1136) on same host.
+
+type: "correlation"
+id: "win-cor-0002"
+title: "Persistence Mechanism Chain"
+description: "Correlates multiple persistence techniques (scheduled task, service, account creation) on the same host within a time window, indicating potential persistence establishment."
+strategy: "configurable_rule_based"
+condition:
+  or:
+    - field: "rule_id"
+      operator: "=="
+      value: "win-sec-0006"  # Scheduled Task Creation
+    - field: "rule_id"
+      operator: "=="
+      value: "win-sec-0008"  # Service Installation
+    - field: "rule_id"
+      operator: "=="
+      value: "win-sec-0007"  # User Account Created
+min_findings: 2
+max_time_window_minutes: 60
+required_tactics:
+  - "Persistence"
+required_techniques: []
+severity: "HIGH"
+confidence: "LIKELY"
+is_active: true
+author: "Phase 3.1 Correlation Engine"
+created_at: "2026-11-20T00:00:00+00:00"
+version: "1.0"

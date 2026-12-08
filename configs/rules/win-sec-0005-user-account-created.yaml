@@ -1,0 +1,39 @@
+id: win-sec-0005
+title: New User Account Created
+description: >
+  Detects the creation of a new local or domain user account (Event ID 4720).
+  Account creation outside of an approved change-management window is a
+  persistence technique. The rule triggers on every 4720 event; alert
+  triage should confirm whether the creating user and target account name
+  are expected.
+  Limitation: Legitimate IT operations (provisioning) will trigger this rule.
+  Correlate with the creator's account (SubjectUserName), time of day, and
+  whether a ServiceName pattern is present.
+rule_class: persistence
+severity: medium
+confidence: likely
+source_mode: offline_evtx
+is_active: true
+
+conditions:
+  and:
+    - field: event_id
+      operator: "=="
+      value: "4720"
+
+mitre:
+  tactic: Persistence
+  technique_id: T1136
+  technique_name: Create Account
+
+metadata:
+  author: Windows Log Investigation Platform
+  version: 1.0.0
+  tags:
+    - persistence
+    - account_creation
+    - user_management
+  log_source: Security
+  event_id: [4720]
+  references:
+    - https://attack.mitre.org/techniques/T1136/

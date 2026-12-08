@@ -1,0 +1,39 @@
+id: win-sec-0010
+title: Special Privileges Assigned to New Logon
+description: >
+  Detects assignment of special privileges at logon (Event ID 4672). Special
+  privileges include SeDebugPrivilege, SeTcbPrivilege, SeAssignPrimaryToken-
+  Privilege, and others that enable significant escalation of access. While
+  common for SYSTEM and administrative accounts, unexpected accounts
+  receiving special privileges should be investigated.
+  Limitation: This rule triggers for every 4672 event, which is very frequent
+  in normal Windows operation. Use threshold or correlation with 4624 events
+  for the same LogonId to reduce noise.
+rule_class: privilege_escalation
+severity: low
+confidence: possible
+source_mode: offline_evtx
+is_active: true
+
+conditions:
+  and:
+    - field: event_id
+      operator: "=="
+      value: "4672"
+
+mitre:
+  tactic: Privilege Escalation
+  technique_id: T1134
+  technique_name: Access Token Manipulation
+
+metadata:
+  author: Windows Log Investigation Platform
+  version: 1.0.0
+  tags:
+    - privilege_escalation
+    - special_privileges
+    - access_token
+  log_source: Security
+  event_id: [4672]
+  references:
+    - https://attack.mitre.org/techniques/T1134/

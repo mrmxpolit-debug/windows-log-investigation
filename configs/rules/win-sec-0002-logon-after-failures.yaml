@@ -1,0 +1,49 @@
+id: win-sec-0002
+title: Successful Logon After Repeated Failures
+description: >
+  Detects a successful logon (Event ID 4624) for an account that previously
+  generated three or more failed logons (Event ID 4625) within 15 minutes.
+  This pattern is indicative of a successful brute-force attempt.
+  The rule matches both 4624 and 4625 events and uses a threshold of 4 events
+  within 15 minutes grouped by TargetUserName and computer. A finding is
+  generated when the 4th event in the group occurs; this corresponds to a
+  successful logon following three or more failures, or four failures, all
+  within the time window.
+rule_class: brute_force
+severity: critical
+confidence: possible
+source_mode: offline_evtx
+is_active: true
+
+conditions:
+  or:
+    - field: event_id
+      operator: "=="
+      value: "4624"
+    - field: event_id
+      operator: "=="
+      value: "4625"
+
+threshold:
+  count: 4
+  time_window_minutes: 15
+  group_by:
+    - event_data.TargetUserName
+    - computer
+
+mitre:
+  tactic: Credential Access
+  technique_id: T1110
+  technique_name: Brute Force
+
+metadata:
+  author: Windows Log Investigation Platform
+  version: 1.0.0
+  tags:
+    - brute_force
+    - authentication
+    - success_after_failure
+  log_source: Security
+  event_id: [4624, 4625]
+  references:
+    - https://attack.mitre.org/techniques/T1110/

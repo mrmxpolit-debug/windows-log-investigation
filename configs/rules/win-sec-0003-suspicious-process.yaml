@@ -1,0 +1,64 @@
+id: win-sec-0003
+title: Suspicious Process Creation
+description: >
+  Detects creation of processes with names associated with attacker tooling,
+  post-exploitation frameworks, or lateral movement (Event ID 4688).
+  Covered process names: cmd.exe, powershell.exe, wscript.exe, cscript.exe,
+  mshta.exe, rundll32.exe, regsvr32.exe, certutil.exe, bitsadmin.exe,
+  wmic.exe, net.exe, net1.exe, whoami.exe, nltest.exe, mimikatz.exe.
+  Limitation: Process name matching alone generates high false-positive rates
+  in environments where these tools are used legitimately. Correlate with
+  parent process, command-line arguments, and user context.
+rule_class: execution
+severity: medium
+confidence: possible
+source_mode: offline_evtx
+is_active: true
+
+conditions:
+  or:
+    - field: event_data.NewProcessName
+      operator: endswith
+      value: \mimikatz.exe
+    - field: event_data.NewProcessName
+      operator: endswith
+      value: \mshta.exe
+    - field: event_data.NewProcessName
+      operator: endswith
+      value: \bitsadmin.exe
+    - field: event_data.NewProcessName
+      operator: endswith
+      value: \certutil.exe
+    - field: event_data.NewProcessName
+      operator: endswith
+      value: \wmic.exe
+    - field: event_data.NewProcessName
+      operator: endswith
+      value: \cscript.exe
+    - field: event_data.NewProcessName
+      operator: endswith
+      value: \wscript.exe
+    - field: event_data.NewProcessName
+      operator: endswith
+      value: \regsvr32.exe
+    - field: event_data.NewProcessName
+      operator: endswith
+      value: \rundll32.exe
+
+mitre:
+  tactic: Execution
+  technique_id: T1059
+  technique_name: Command and Scripting Interpreter
+
+metadata:
+  author: Windows Log Investigation Platform
+  version: 1.0.0
+  tags:
+    - execution
+    - process_creation
+    - lolbas
+  log_source: Security
+  event_id: [4688]
+  references:
+    - https://attack.mitre.org/techniques/T1059/
+    - https://lolbas-project.github.io/

@@ -1,0 +1,40 @@
+id: win-sec-0006
+title: Member Added to Global Security Group
+description: >
+  Detects a user being added to a global security group (Event ID 4728).
+  Privilege escalation via group membership, especially to Domain Admins
+  or other sensitive groups, is a common attacker technique. The rule
+  triggers on all 4728 events; triage must confirm the target group name
+  (MemberName) and the actor (SubjectUserName).
+  Limitation: Legitimate IT operations will trigger this rule. The rule
+  does not filter by specific group name because normalisation does not
+  guarantee which event_data field carries the group name in all
+  configurations.
+rule_class: privilege_escalation
+severity: high
+confidence: likely
+source_mode: offline_evtx
+is_active: true
+
+conditions:
+  and:
+    - field: event_id
+      operator: "=="
+      value: "4728"
+
+mitre:
+  tactic: Privilege Escalation
+  technique_id: T1078
+  technique_name: Valid Accounts
+
+metadata:
+  author: Windows Log Investigation Platform
+  version: 1.0.0
+  tags:
+    - privilege_escalation
+    - group_membership
+    - lateral_movement
+  log_source: Security
+  event_id: [4728]
+  references:
+    - https://attack.mitre.org/techniques/T1078/

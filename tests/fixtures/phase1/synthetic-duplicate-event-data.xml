@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SYNTHETIC FIXTURE - not real forensic evidence. -->
+<Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">
+  <System>
+    <Provider Name="Synthetic-Provider"/>
+    <EventID>4103</EventID>
+    <EventRecordID>5001</EventRecordID>
+    <Channel>Microsoft-Windows-PowerShell/Operational</Channel>
+    <Computer>SYNTHETIC-PC</Computer>
+    <TimeCreated SystemTime="2026-01-15T13:00:00Z"/>
+    <Security UserID="S-1-5-21-100-200-300-1004"/>
+  </System>
+  <EventData>
+    <Data Name="Repeated">first</Data>
+    <Data Name="Repeated">second</Data>
+    <Data Name="Single">only</Data>
+  </EventData>
+</Event>

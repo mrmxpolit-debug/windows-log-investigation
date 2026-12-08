@@ -1,0 +1,24 @@
+{
+  "event_id": "9999",
+  "record_id": "4001",
+  "timestamp": null,
+  "timestamp_utc": null,
+  "provider": "Synthetic-Provider",
+  "channel": "Application",
+  "computer": null,
+  "host": null,
+  "user_sid": null,
+  "user_name": null,
+  "domain": null,
+  "process_name": null,
+  "process_path": null,
+  "process_id": null,
+  "parent_process_id": null,
+  "command_line": null,
+  "event_data": {
+    "Foo": "bar"
+  },
+  "user_data": null,
+  "source_file": "synthetic-missing-optional.xml",
+  "source_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+}

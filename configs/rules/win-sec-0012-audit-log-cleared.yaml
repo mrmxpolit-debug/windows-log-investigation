@@ -1,0 +1,34 @@
+id: win-sec-0012
+title: Audit Log Cleared
+description: >
+  Detects clearing of the security audit log (Event ID 1102). Audit log
+  clearing is a high-severity indicator of tampering, as it indicates
+  an attacker is attempting to remove evidence of their activities.
+rule_class: defense_evasion
+severity: critical
+confidence: likely
+source_mode: offline_evtx
+is_active: true
+
+conditions:
+  and:
+    - field: event_id
+      operator: "=="
+      value: "1102"
+
+mitre:
+  tactic: Defense Evasion
+  technique_id: T1562.002
+  technique_name: Impair Defenses - Disable Windows Event Logging
+
+metadata:
+  author: Windows Log Investigation Platform
+  version: 1.0.0
+  tags:
+    - defense_evasion
+    - log_tampering
+    - tampering
+  log_source: Security
+  event_id: [1102]
+  references:
+    - https://attack.mitre.org/techniques/T1562/002/

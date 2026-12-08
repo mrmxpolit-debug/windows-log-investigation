@@ -1,0 +1,36 @@
+id: win-sec-0011
+title: PowerShell Module Logging
+description: >
+  Detects PowerShell module logging events (Event ID 4103). Module logging
+  records pipeline execution details, which provides visibility into
+  PowerShell script activity. All 4103 events should be logged and
+  periodically reviewed for suspicious activity.
+  Limitation: Module logging can generate a large volume of data.
+rule_class: execution
+severity: low
+confidence: possible
+source_mode: offline_evtx
+is_active: true
+
+conditions:
+  and:
+    - field: event_id
+      operator: "=="
+      value: "4103"
+
+mitre:
+  tactic: Execution
+  technique_id: T1059.001
+  technique_name: Command and Scripting Interpreter - PowerShell
+
+metadata:
+  author: Windows Log Investigation Platform
+  version: 1.0.0
+  tags:
+    - execution
+    - powershell
+    - module_logging
+  log_source: Microsoft-Windows-PowerShell/Operational
+  event_id: [4103]
+  references:
+    - https://attack.mitre.org/techniques/T1059/001/

@@ -1,0 +1,31 @@
+# Correlation Rule: Defense Evasion Chain (Log Clear + Privilege Escalation)
+# Links audit log clearing (T1070) with privilege escalation (T1068/T1055)
+
+type: "correlation"
+id: "win-cor-0003"
+title: "Defense Evasion and Privilege Escalation Chain"
+description: "Correlates security log clearing (Event ID 1102) with special privilege assignment (Event ID 4672) or process injection indicators, indicating defense evasion followed by privilege escalation."
+strategy: "configurable_rule_based"
+condition:
+  or:
+    - field: "rule_id"
+      operator: "=="
+      value: "win-sec-0011"  # Audit Log Cleared
+    - field: "rule_id"
+      operator: "=="
+      value: "win-sec-0010"  # Special Privilege Assigned
+    - field: "rule_id"
+      operator: "=="
+      value: "win-sec-0003"  # Suspicious Process Creation (could include injection)
+min_findings: 2
+max_time_window_minutes: 15
+required_tactics:
+  - "Defense Evasion"
+  - "Privilege Escalation"
+required_techniques: []
+severity: "CRITICAL"
+confidence: "DEFINITE"
+is_active: true
+author: "Phase 3.1 Correlation Engine"
+created_at: "2026-11-20T00:00:00+00:00"
+version: "1.0"

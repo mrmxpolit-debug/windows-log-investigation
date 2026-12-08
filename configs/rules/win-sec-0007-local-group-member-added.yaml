@@ -1,0 +1,37 @@
+id: win-sec-0007
+title: Member Added to Local Security Group
+description: >
+  Detects a user being added to a local security group (Event ID 4732).
+  Adding accounts to the local Administrators group is a common lateral
+  movement and persistence technique. The rule triggers on all 4732 events.
+  Limitation: Legitimate provisioning and IT operations will generate
+  4732 events. Triage by examining the target group name (TargetUserName
+  in event_data) and the actor's account.
+rule_class: privilege_escalation
+severity: high
+confidence: likely
+source_mode: offline_evtx
+is_active: true
+
+conditions:
+  and:
+    - field: event_id
+      operator: "=="
+      value: "4732"
+
+mitre:
+  tactic: Privilege Escalation
+  technique_id: T1078
+  technique_name: Valid Accounts
+
+metadata:
+  author: Windows Log Investigation Platform
+  version: 1.0.0
+  tags:
+    - privilege_escalation
+    - local_group
+    - persistence
+  log_source: Security
+  event_id: [4732]
+  references:
+    - https://attack.mitre.org/techniques/T1078/

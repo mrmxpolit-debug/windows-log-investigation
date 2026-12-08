@@ -1,0 +1,38 @@
+id: win-sec-0009
+title: System Audit Policy Modified
+description: >
+  Detects modification of the system audit policy (Event ID 4719). Attackers
+  who have gained administrative access may disable auditing to prevent
+  detection of subsequent actions. Any change to the audit policy outside
+  an approved change window should be investigated.
+  Limitation: Legitimate security hardening and Group Policy application
+  will generate 4719 events. The rule triggers on all audit policy changes;
+  triage should compare the new policy state against the approved baseline.
+rule_class: defense_evasion
+severity: high
+confidence: likely
+source_mode: offline_evtx
+is_active: true
+
+conditions:
+  and:
+    - field: event_id
+      operator: "=="
+      value: "4719"
+
+mitre:
+  tactic: Defense Evasion
+  technique_id: T1562.002
+  technique_name: Impair Defenses - Disable Windows Event Logging
+
+metadata:
+  author: Windows Log Investigation Platform
+  version: 1.0.0
+  tags:
+    - defense_evasion
+    - audit_policy
+    - tampering
+  log_source: Security
+  event_id: [4719]
+  references:
+    - https://attack.mitre.org/techniques/T1562/002/
