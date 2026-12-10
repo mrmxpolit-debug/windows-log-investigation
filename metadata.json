@@ -1,0 +1,5 @@
+{
+  "name": "Windows Log Investigation Platform",
+  "description": "Windows Log Investigation & Digital Forensics Platform (WLI & DFP) for ingesting, normalizing, validating, detecting, and correlating Windows Event Log data.",
+  "requestFramePermissions": []
+}

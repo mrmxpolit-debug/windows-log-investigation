@@ -1,0 +1,543 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { load as loadYaml } from 'js-yaml';
+import type {
+  ConditionNode,
+  ConditionOperator,
+  Confidence,
+  DetectionExecutionResult,
+  DetectionFinding,
+  DetectionRule,
+  MITREMapping,
+  NormalizedEvent,
+  Severity,
+  SourceMode,
+  ThresholdConfig,
+} from './types.ts';
+
+const VALID_SEVERITIES = new Set<string>([
+  'critical',
+  'high',
+  'medium',
+  'low',
+  'informational',
+]);
+const VALID_CONFIDENCES = new Set<string>([
+  'definite',
+  'likely',
+  'possible',
+  'unlikely',
+]);
+const VALID_SOURCE_MODES = new Set<string>([
+  'offline_evtx',
+  'live_windows_event',
+]);
+const VALID_OPERATORS = new Set<string>([
+  '==',
+  '!=',
+  '>',
+  '<',
+  '>=',
+  '<=',
+  'contains',
+  'startswith',
+  'endswith',
+]);
+const REQUIRED_RULE_KEYS = [
+  'id',
+  'title',
+  'description',
+  'rule_class',
+  'severity',
+  'confidence',
+  'source_mode',
+  'conditions',
+];
+const MITRE_RE = /^T\d{4}(\.\d{3})?$/;
+
+export const FINDINGS_CSV_COLUMNS = [
+  'finding_id',
+  'rule_id',
+  'title',
+  'severity',
+  'confidence',
+  'source_mode',
+  'source_computer',
+  'source_file',
+  'source_sha256',
+  'event_id',
+  'record_id',
+  'detected_at',
+  'mitre_tactic',
+  'mitre_technique_id',
+  'mitre_technique_name',
+  'status',
+];
+
+function coerceNumeric(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const num = Number(value);
+  return Number.isFinite(num) ? num : null;
+}
+
+export function resolveFieldValue(event: Record<string, unknown>, fieldPath: string): unknown {
+  const dotIdx = fieldPath.indexOf('.');
+  if (dotIdx === -1) {
+    return event[fieldPath] ?? null;
+  }
+  const topKey = fieldPath.slice(0, dotIdx);
+  const subKey = fieldPath.slice(dotIdx + 1);
+  const top = event[topKey];
+  if (top && typeof top === 'object' && !Array.isArray(top)) {
+    return (top as Record<string, unknown>)[subKey] ?? null;
+  }
+  return null;
+}
+
+export function matchConditionPair(
+  eventField: unknown,
+  operator: string,
+  target: unknown,
+): boolean {
+  if (!VALID_OPERATORS.has(operator)) {
+    throw new Error(
+      `Unsupported operator ${JSON.stringify(operator)}. Supported: ${[...VALID_OPERATORS].sort().join(', ')}`,
+    );
+  }
+
+  if (operator === '==') {
+    if (typeof target === 'string') {
+      return eventField !== null && eventField !== undefined ? String(eventField) === target : false;
+    }
+    return eventField === target;
+  }
+
+  if (operator === '!=') {
+    if (typeof target === 'string') {
+      return eventField !== null && eventField !== undefined ? String(eventField) !== target : true;
+    }
+    return eventField !== target;
+  }
+
+  if (operator === '>' || operator === '<' || operator === '>=' || operator === '<=') {
+    const lhs = coerceNumeric(eventField);
+    const rhs = coerceNumeric(target);
+    if (lhs === null || rhs === null) return false;
+    if (operator === '>') return lhs > rhs;
+    if (operator === '<') return lhs < rhs;
+    if (operator === '>=') return lhs >= rhs;
+    return lhs <= rhs;
+  }
+
+  if (eventField === null || eventField === undefined) return false;
+  const lhsStr = String(eventField).toLowerCase();
+  const rhsStr = String(target).toLowerCase();
+
+  if (operator === 'contains') return lhsStr.includes(rhsStr);
+  if (operator === 'startswith') return lhsStr.startsWith(rhsStr);
+  if (operator === 'endswith') return lhsStr.endsWith(rhsStr);
+
+  throw new Error(`Unhandled operator: ${operator}`);
+}
+
+export function evaluateConditionNode(
+  event: Record<string, unknown>,
+  node: unknown,
+): { matched: boolean; matchedFields: string[] } {
+  if (!node || typeof node !== 'object' || Array.isArray(node)) {
+    return { matched: false, matchedFields: [] };
+  }
+  const obj = node as Record<string, unknown>;
+
+  if ('and' in obj && Array.isArray(obj.and)) {
+    const allMatchedFields: string[] = [];
+    for (const child of obj.and) {
+      const res = evaluateConditionNode(event, child);
+      if (!res.matched) return { matched: false, matchedFields: [] };
+      allMatchedFields.push(...res.matchedFields);
+    }
+    return { matched: true, matchedFields: allMatchedFields };
+  }
+
+  if ('or' in obj && Array.isArray(obj.or)) {
+    for (const child of obj.or) {
+      const res = evaluateConditionNode(event, child);
+      if (res.matched) return { matched: true, matchedFields: res.matchedFields };
+    }
+    return { matched: false, matchedFields: [] };
+  }
+
+  if ('field' in obj && 'operator' in obj && 'value' in obj) {
+    const field = String(obj.field);
+    const op = String(obj.operator);
+    const val = obj.value;
+    const eventVal = resolveFieldValue(event, field);
+    const matched = matchConditionPair(eventVal, op, val);
+    return { matched, matchedFields: matched ? [field] : [] };
+  }
+
+  return { matched: false, matchedFields: [] };
+}
+
+function parseEventTimestamp(event: NormalizedEvent): Date | null {
+  for (const key of ['timestamp_utc', 'timestamp'] as const) {
+    const raw = event[key];
+    if (!raw) continue;
+    const parsed = new Date(raw);
+    if (!Number.isNaN(parsed.getTime())) {
+      return parsed;
+    }
+  }
+  return null;
+}
+
+function extractGroupKey(event: NormalizedEvent, groupBy: string[]): string {
+  return groupBy
+    .map((f) => String(resolveFieldValue(event as unknown as Record<string, unknown>, f) ?? ''))
+    .join('\u0000');
+}
+
+function checkThresholdAgainstEvents(
+  candidateEvent: NormalizedEvent,
+  allMatchedEvents: NormalizedEvent[],
+  threshold: ThresholdConfig,
+): boolean {
+  const candidateKey = extractGroupKey(candidateEvent, threshold.group_by);
+  const sameGroup: Array<{ ts: Date; event: NormalizedEvent }> = [];
+
+  for (const ev of allMatchedEvents) {
+    if (extractGroupKey(ev, threshold.group_by) !== candidateKey) continue;
+    const ts = parseEventTimestamp(ev);
+    if (!ts) continue;
+    sameGroup.push({ ts, event: ev });
+  }
+
+  if (sameGroup.length === 0) return false;
+
+  const latestMs = Math.max(...sameGroup.map((item) => item.ts.getTime()));
+  const windowMs = threshold.time_window_minutes * 60 * 1000;
+  const windowStartMs = latestMs - windowMs;
+
+  const count = sameGroup.filter(
+    ({ ts }) => ts.getTime() >= windowStartMs && ts.getTime() <= latestMs,
+  ).length;
+
+  return count >= threshold.count;
+}
+
+function makeFindingId(
+  ruleId: string,
+  sourceFile: string,
+  sourceSha256: string,
+  recordId: string,
+): string {
+  const raw = `${ruleId}|${sourceFile}|${sourceSha256}|${recordId}`;
+  const digest = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16);
+  return `finding.${ruleId}.${digest}`;
+}
+
+function buildFinding(
+  rule: DetectionRule,
+  event: NormalizedEvent,
+  matchedFields: string[],
+): DetectionFinding {
+  const sourceFile = String(event.source_file || '<unknown>');
+  const sourceSha256 = String(event.source_sha256 || '<unknown>');
+  const eventId = String(event.event_id ?? '<unknown>');
+  const recordId = String(event.record_id ?? '<unknown>');
+  const computer = event.computer ?? null;
+  const eventTs = parseEventTimestamp(event) ?? new Date();
+  const detectedAt = eventTs.toISOString();
+  const nowIso = new Date().toISOString();
+
+  return {
+    id: makeFindingId(rule.id, sourceFile, sourceSha256, recordId),
+    rule_id: rule.id,
+    title: rule.title,
+    description: rule.description,
+    severity: rule.severity,
+    confidence: rule.confidence,
+    source_mode: rule.source_mode,
+    source_computer: computer,
+    evidence: {
+      source_file: sourceFile,
+      source_sha256: sourceSha256,
+      record_ids: [recordId],
+      event_ids: [eventId],
+      matched_fields: matchedFields.length > 0 ? matchedFields : ['<no_field>'],
+      detected_at: detectedAt,
+      detection_timestamp: nowIso,
+    },
+    mitre: rule.mitre,
+    detected_at: detectedAt,
+    first_seen: detectedAt,
+    last_seen: detectedAt,
+    event_references: [
+      {
+        event_id: eventId,
+        record_id: recordId,
+        source_file: sourceFile,
+        source_sha256: sourceSha256,
+        contributing_fields: matchedFields,
+      },
+    ],
+    status: 'active',
+    validation_errors: [],
+    warnings: [],
+  };
+}
+
+export function evaluateRule(
+  rule: DetectionRule,
+  events: NormalizedEvent[],
+): DetectionExecutionResult {
+  const tStart = performance.now();
+  const findings: DetectionFinding[] = [];
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  let eventsEvaluated = 0;
+
+  if (!rule.is_active) {
+    return {
+      rule_id: rule.id,
+      rule_title: rule.title,
+      events_evaluated: 0,
+      events_processed: 0,
+      execution_time_seconds: 0,
+      findings: [],
+      errors: ['Rule is inactive; skipped'],
+      warnings: [],
+      finished_at: new Date().toISOString(),
+    };
+  }
+
+  const matchedEvents: Array<{ event: NormalizedEvent; matchedFields: string[] }> = [];
+
+  for (const event of events) {
+    eventsEvaluated += 1;
+    try {
+      const { matched, matchedFields } = evaluateConditionNode(
+        event as unknown as Record<string, unknown>,
+        rule.conditions,
+      );
+      if (matched) {
+        matchedEvents.push({ event, matchedFields });
+      }
+    } catch (err) {
+      errors.push(
+        `Operator error evaluating event ${event.record_id ?? 'unknown'}: ${(err as Error).message}`,
+      );
+    }
+  }
+
+  if (rule.threshold) {
+    const allMatched = matchedEvents.map((m) => m.event);
+    for (const { event, matchedFields } of matchedEvents) {
+      try {
+        if (checkThresholdAgainstEvents(event, allMatched, rule.threshold)) {
+          findings.push(buildFinding(rule, event, matchedFields));
+        }
+      } catch (err) {
+        errors.push(
+          `Threshold check error for event ${event.record_id ?? 'unknown'}: ${(err as Error).message}`,
+        );
+      }
+    }
+  } else {
+    for (const { event, matchedFields } of matchedEvents) {
+      findings.push(buildFinding(rule, event, matchedFields));
+    }
+  }
+
+  const tEnd = performance.now();
+  return {
+    rule_id: rule.id,
+    rule_title: rule.title,
+    events_evaluated: eventsEvaluated,
+    events_processed: eventsEvaluated,
+    execution_time_seconds: (tEnd - tStart) / 1000,
+    findings,
+    errors,
+    warnings,
+    finished_at: new Date().toISOString(),
+  };
+}
+
+function validateRuleDict(raw: Record<string, unknown>): string[] {
+  const errors: string[] = [];
+  for (const key of REQUIRED_RULE_KEYS) {
+    if (!(key in raw)) {
+      errors.push(`Missing required key: ${key}`);
+    }
+  }
+  if (typeof raw.severity === 'string' && !VALID_SEVERITIES.has(raw.severity)) {
+    errors.push(`Invalid severity ${raw.severity}`);
+  }
+  if (typeof raw.confidence === 'string' && !VALID_CONFIDENCES.has(raw.confidence)) {
+    errors.push(`Invalid confidence ${raw.confidence}`);
+  }
+  if (typeof raw.source_mode === 'string' && !VALID_SOURCE_MODES.has(raw.source_mode)) {
+    errors.push(`Invalid source_mode ${raw.source_mode}`);
+  }
+  if (typeof raw.id !== 'string' || !raw.id || raw.id.includes(' ')) {
+    errors.push('Rule id must be a non-empty string without spaces');
+  }
+  if (raw.mitre && typeof raw.mitre === 'object') {
+    const tid = (raw.mitre as Record<string, unknown>).technique_id;
+    if (tid !== undefined && tid !== null && !MITRE_RE.test(String(tid))) {
+      errors.push(`Invalid MITRE technique_id ${String(tid)}`);
+    }
+  }
+  return errors;
+}
+
+export function loadDetectionRules(
+  rulesDir = path.resolve(process.cwd(), 'configs', 'rules'),
+): DetectionRule[] {
+  if (!fs.existsSync(rulesDir)) return [];
+
+  const entries = fs.readdirSync(rulesDir).sort();
+  const rules: DetectionRule[] = [];
+
+  for (const entry of entries) {
+    const ext = path.extname(entry).toLowerCase();
+    if (ext !== '.yaml' && ext !== '.yml' && ext !== '.json') continue;
+
+    const fullPath = path.join(rulesDir, entry);
+    try {
+      const text = fs.readFileSync(fullPath, 'utf-8');
+      const raw = (ext === '.json' ? JSON.parse(text) : loadYaml(text)) as Record<
+        string,
+        unknown
+      >;
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+
+      const errors = validateRuleDict(raw);
+      if (errors.length > 0) continue;
+
+      const metaRaw = (raw.metadata as Record<string, unknown> | undefined) ?? {};
+      const mitreRaw = raw.mitre as Record<string, unknown> | undefined;
+      const thRaw = raw.threshold as Record<string, unknown> | undefined;
+
+      const mitre: MITREMapping | null = mitreRaw
+        ? {
+            tactic: (mitreRaw.tactic as string) ?? null,
+            technique_id: (mitreRaw.technique_id as string) ?? null,
+            technique_name: (mitreRaw.technique_name as string) ?? null,
+            sub_technique_id: (mitreRaw.sub_technique_id as string) ?? null,
+            source: (mitreRaw.source as string) ?? 'Phase 2 rule library',
+            mapped_at: new Date().toISOString(),
+          }
+        : null;
+
+      const threshold: ThresholdConfig | null = thRaw
+        ? {
+            count: Number(thRaw.count),
+            time_window_minutes: Number(thRaw.time_window_minutes),
+            group_by: Array.isArray(thRaw.group_by) ? thRaw.group_by.map(String) : [],
+          }
+        : null;
+
+      rules.push({
+        id: String(raw.id),
+        title: String(raw.title),
+        description: String(raw.description).trim(),
+        rule_class: String(raw.rule_class || 'general'),
+        severity: raw.severity as Severity,
+        confidence: raw.confidence as Confidence,
+        source_mode: (raw.source_mode as SourceMode) || 'offline_evtx',
+        rule_metadata: {
+          name: String(metaRaw.name || raw.title),
+          description: String(metaRaw.description || raw.description).trim(),
+          author: String(metaRaw.author || raw.author || 'unknown'),
+          version: String(metaRaw.version || '1.0.0'),
+          severity: raw.severity as Severity,
+          confidence: raw.confidence as Confidence,
+          tags: Array.isArray(metaRaw.tags) ? metaRaw.tags.map(String) : [],
+          references: Array.isArray(metaRaw.references) ? metaRaw.references.map(String) : [],
+          log_source: (metaRaw.log_source as string) ?? null,
+          event_id: Array.isArray(metaRaw.event_id) ? metaRaw.event_id.map(Number) : null,
+        },
+        conditions: raw.conditions as ConditionNode,
+        mitre,
+        references: Array.isArray(raw.references)
+          ? raw.references.map(String)
+          : Array.isArray(metaRaw.references)
+            ? metaRaw.references.map(String)
+            : [],
+        threshold,
+        is_active: raw.is_active !== false,
+      });
+    } catch {
+      continue;
+    }
+  }
+
+  return rules;
+}
+
+export function runDetectionEngine(
+  events: NormalizedEvent[],
+  rules: DetectionRule[],
+): {
+  results: DetectionExecutionResult[];
+  findings: DetectionFinding[];
+  severitySummary: Record<string, number>;
+  elapsedSeconds: number;
+} {
+  const tStart = performance.now();
+  const results = rules.map((rule) => evaluateRule(rule, events));
+  const findings = results.flatMap((r) => r.findings);
+
+  const severitySummary: Record<string, number> = {};
+  for (const f of findings) {
+    severitySummary[f.severity] = (severitySummary[f.severity] ?? 0) + 1;
+  }
+
+  return {
+    results,
+    findings,
+    severitySummary,
+    elapsedSeconds: Number(((performance.now() - tStart) / 1000).toFixed(4)),
+  };
+}
+
+function escapeCsvCell(value: unknown): string {
+  const str = String(value ?? '');
+  if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function exportFindingsToJsonl(findings: DetectionFinding[]): string {
+  return findings.map((f) => JSON.stringify(f)).join('\n') + (findings.length ? '\n' : '');
+}
+
+export function exportFindingsToCsv(findings: DetectionFinding[]): string {
+  const header = FINDINGS_CSV_COLUMNS.join(',');
+  const rows = findings.map((f) => {
+    const ev = f.evidence;
+    const cols = [
+      f.id,
+      f.rule_id,
+      f.title,
+      f.severity,
+      f.confidence,
+      f.source_mode,
+      f.source_computer ?? '',
+      ev?.source_file ?? '',
+      ev?.source_sha256 ?? '',
+      ev?.event_ids?.join('; ') ?? '',
+      ev?.record_ids?.join('; ') ?? '',
+      f.detected_at ?? '',
+      f.mitre?.tactic ?? '',
+      f.mitre?.technique_id ?? '',
+      f.mitre?.technique_name ?? '',
+      f.status,
+    ];
+    return cols.map(escapeCsvCell).join(',');
+  });
+  return [header, ...rows].join('\n') + '\n';
+}
