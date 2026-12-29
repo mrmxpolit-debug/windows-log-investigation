@@ -2,7 +2,7 @@
 
 **Investigate Windows events from the first failed sign-in to the last audit record.** WLI & DFP is a local investigation dashboard built with React, TypeScript and Express. It connects Windows event records to detection rules, a timeline and MITRE ATT&CK techniques.
 
-[Run the demo](#run-the-demo) · [Walk through the case](#walk-through-the-case) · [Verify the results](#verify-the-results) · [Explore the code](#explore-the-code)
+[Run the demo](#run-the-demo) · [Walk through the case](#walk-through-the-case) · [Verify the results](#verify-the-results) · [Explore the code](#explore-the-code) · [Mr.M’s portfolio ↗](https://mrmxpolit-debug.github.io/)
 
 ![Detection findings with the selected logon record, rule details and source hash](docs/images/dashboard.png)
 
