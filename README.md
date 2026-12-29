@@ -2,6 +2,10 @@
 
 A platform with Python analysis tools and a separate React and TypeScript dashboard for ingesting, normalizing, analyzing, and investigating Windows Event Log data. The project aims to provide a reproducible and evidence-preserving workflow for digital forensics and security event investigation.
 
+## Phase 3.5
+
+[Production setup, authentication, evidence storage, monitoring and recovery](docs/phase35.md). Set a random WLI_TOKEN of at least 32 characters before production startup. Use Save and analyze to persist a case. Existing temporary analysis stays separate.
+
 ## Phase 3.4
 
 [Testing, detection accuracy, performance results and delivery](docs/phase34.md) cover the automated checks and the limits of the synthetic evaluation.
@@ -21,7 +25,7 @@ npm test
 npm start
 ```
 
-The Node tests build the dashboard and start a temporary production server on loopback. For a standalone production run, use `npm run build` before `npm start`. Use `npm run dev` for Vite development. The default listener is `0.0.0.0:3000`. Set `HOST=127.0.0.1` for local-only use and `PORT` to change the port.
+The Node tests build the dashboard and start a temporary production server on loopback. For a standalone production run, use `npm run build` before `npm start`. Use `npm run dev` for Vite development. The default listener is `127.0.0.1:3000`. Use `PORT` to change the port.
 
 In a Python 3.12 virtual environment, run the following commands.
 

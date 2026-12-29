@@ -1,3 +1,7 @@
+import {randomBytes} from 'node:crypto';
+import {mkdtempSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -54,11 +58,20 @@ test('distinct sources and actual entity keys', () => {
 });
 
 test('production HTTP, dashboard routes, mixed evidence and exports', {timeout: 20000}, async t => {
+  const token = randomBytes(32).toString('hex');
+  const root = mkdtempSync(join(tmpdir(),'wli-test-'));
+  const auth = {Authorization:'Bearer '+token};
   const child = spawn(process.execPath, ['--import','tsx','server.ts'], {
-    env: {...process.env, NODE_ENV:'production', HOST:'127.0.0.1', PORT:'0'},
+    env: {...process.env,WLI_DATA_DIR:root,WLI_KEY_FILE:'',WLI_TOKEN:token,WLI_REVIEWER_TOKEN:'',WLI_MONITOR_TOKEN:'',NODE_ENV:'production', HOST:'127.0.0.1', PORT:'0'},
     stdio: ['ignore','pipe','inherit'],
   });
-  t.after(() => child.kill());
+  t.after(async () => {
+    if (child.exitCode===null && !child.signalCode) {
+      const stopped = new Promise(resolve=>child.once('exit',resolve));
+      child.kill(); await stopped;
+    }
+    rmSync(root,{recursive:true,force:true});
+  });
   const lines = createInterface({input:child.stdout});
   let url;
   for await (const line of lines) {
@@ -67,12 +80,12 @@ test('production HTTP, dashboard routes, mixed evidence and exports', {timeout: 
   }
   assert.ok(url, 'production server failed to listen');
   const post = (path, body) => fetch(url + '/api/' + path, {
-    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body),
+    method:'POST', headers:{...auth,'Content-Type':'application/json'}, body:JSON.stringify(body),
   });
   for (const path of ['/','/cases/1']) {
     assert.match(await (await fetch(url + path)).text(), /id="root"/);
   }
-  const health = await (await fetch(url + '/api/health')).json();
+  const health = await (await fetch(url + '/api/health',{headers:auth})).json();
   assert.equal(health.detection_rules, 12);
   assert.equal(health.correlation_rules, 3);
   const malformed = await post('investigate/xml', {xml:'<Event><System></Event>'});
@@ -89,7 +102,7 @@ test('production HTTP, dashboard routes, mixed evidence and exports', {timeout: 
   assert.equal(p.timeline.length, 2);
   assert.equal(p.findings.length, 1);
   assert.equal(p.correlations.length, 0);
-  const {fixtures} = await (await fetch(url+'/api/fixtures')).json();
+  const {fixtures} = await (await fetch(url+'/api/fixtures',{headers:auth})).json();
   for (const fixture of fixtures) {
     const result = await (await post('investigate/xml',fixture)).json();
     assert.equal(result.summary.events_malformed, 0);

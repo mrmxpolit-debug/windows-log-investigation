@@ -1,3 +1,5 @@
+import { production, host, secure, secured } from './server/security.ts';
+import { installCases } from './server/cases.ts';
 import { findingIndex, recordKey, reconstruct } from './server/reconstruction.ts';
 import express from 'express';
 import fs from 'node:fs';
@@ -26,7 +28,7 @@ import { loadInvestigationFixtures } from './server/fixtures.ts';
 import type { CorrelationResult, DetectionFinding, NormalizedEvent } from './server/types.ts';
 
 const PORT = Number(process.env.PORT ?? 3000);
-const HOST = process.env.HOST ?? '0.0.0.0';
+const HOST = host;
 
 function buildInvestigationResponse(params: {
   sourceFile: string;
@@ -115,13 +117,16 @@ function buildInvestigationResponse(params: {
 
 async function startServer() {
   const app = express();
+  secure(app);
+  if (secured) installCases(app);
   app.use(express.json({ limit: '10mb' }));
 
   app.get('/api/health', (_req, res) => {
     const detectionRules = loadDetectionRules();
     const correlationRules = loadCorrelationRules();
-    res.json({
-      status: 'ok',
+    const ready = detectionRules.length >= 12 && correlationRules.length >= 3;
+    res.status(ready ? 200 : 503).json({
+      status: ready ? 'ok' : 'degraded',
       platform: 'Windows Log Investigation & Digital Forensics Platform',
       runtime: 'Node.js',
       detection_rules: detectionRules.length,
@@ -164,7 +169,7 @@ async function startServer() {
       });
       return res.json(payload);
     } catch (err) {
-      return res.status(400).json({ error: (err as Error).message });
+      return res.status(400).json({ error: "Invalid input" });
     }
   });
 
@@ -193,7 +198,7 @@ async function startServer() {
           events.push(parsed);
         } catch (err) {
           malformedLines += 1;
-          lineErrors.push(`Line ${idx + 1}: ${(err as Error).message}`);
+          lineErrors.push(`Line ${idx + 1}: invalid JSON`);
         }
       });
 
@@ -210,7 +215,7 @@ async function startServer() {
       });
       return res.json(payload);
     } catch (err) {
-      return res.status(400).json({ error: (err as Error).message });
+      return res.status(400).json({ error: "Invalid input" });
     }
   });
 
@@ -255,11 +260,17 @@ async function startServer() {
 
       return res.status(400).json({ error: 'Unsupported export target' });
     } catch (err) {
-      return res.status(500).json({ error: (err as Error).message });
+      return res.status(500).json({ error: "Invalid input" });
     }
   });
 
-  const production = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
+
+  app.use('/api', (_req,res)=>res.status(404).json({error:'Unknown endpoint'}));
+  const onError: express.ErrorRequestHandler = (err,_req,res,_next)=>{
+    const status = err.status === 413 ? 413 : 400;
+    res.status(status).json({error:status===413?'Request too large':'Invalid request'});
+  };
+  app.use(onError);
   if (!production) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -281,6 +292,12 @@ async function startServer() {
     const address = listener.address();
     const port = typeof address === 'object' && address ? address.port : PORT;
     console.log(`WLI & DFP server listening on http://${HOST}:${port}`);
+  });
+  listener.requestTimeout = 180000;
+  listener.headersTimeout = 15000;
+  for (const signal of ['SIGINT','SIGTERM']) process.once(signal, () => {
+    listener.close();
+    setTimeout(()=>listener.closeAllConnections(), 200000).unref();
   });
 }
 
