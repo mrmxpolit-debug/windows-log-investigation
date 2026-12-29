@@ -693,6 +693,11 @@ def _load_correlation_rules(rules_dir: str) -> list[CorrelationRule]:
             with open(yaml_file) as f:
                 data = yaml.safe_load(f)
             if data and data.get("type") == "correlation":
+                # The shared YAML includes a file discriminator and uppercase enum values.
+                data.pop("type")
+                for key in ("severity", "confidence"):
+                    if isinstance(data.get(key), str):
+                        data[key] = data[key].lower()
                 rules.append(CorrelationRule.from_dict(data))
         except Exception:
             continue
