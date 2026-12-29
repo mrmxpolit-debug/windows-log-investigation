@@ -8,7 +8,7 @@
     "build": "vite build",
     "lint": "tsc --noEmit",
     "start": "node --import tsx server.ts --production",
-    "test": "npm run build && node --import tsx --test tests/phase32.test.mjs tests/phase33.test.mjs tests/phase34.test.mjs tests/phase35.test.mjs tests/phase4.test.mjs"
+    "test": "npm run build && node --import tsx --test tests/phase32.test.mjs tests/phase33.test.mjs tests/phase34.test.mjs tests/phase35.test.mjs tests/phase4.test.mjs tests/phase5.test.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",

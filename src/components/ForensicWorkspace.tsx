@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import type {RequestApi} from './CaseStore';
 
-type Entry = {at:string;role:string;kind:string;text:string;findingId?:string;disposition?:string};
+type Entry = {at:string;role:string;actor?:string;kind:string;text:string;findingId?:string;disposition?:string};
 type Workspace = {revision:number;status:string;entries:Entry[]};
 type Stats = {read:number;valid:number;rejected:number;firstUtc:string|null;lastUtc:string|null;
   unknownTime:number;channels:[string,number][];eventIds:[string,number][];topSids:[string,number][];topProcesses:[string,number][];hoursUtc:[string,number][]};
@@ -106,7 +106,7 @@ export function ForensicWorkspace({api,role,id}:{api:RequestApi;role:string;id:s
     </form>}
     {workspace&&<details><summary>Investigation history ({workspace.entries.length})</summary>
       {workspace.entries.map((entry,index)=><article key={index} className="border-t border-slate-700 py-2">
-        <p className="text-xs text-slate-400">{entry.at} · {entry.role} · {entry.kind} {entry.disposition&&('· '+entry.disposition+' · '+entry.findingId)}</p><p className="whitespace-pre-wrap break-words">{entry.text}</p>
+        <p className="text-xs text-slate-400">{entry.at} · {entry.role} · {entry.actor??'shared role'} · {entry.kind} {entry.disposition&&('· '+entry.disposition+' · '+entry.findingId)}</p><p className="whitespace-pre-wrap break-words">{entry.text}</p>
       </article>)}</details>}
     <details className="space-y-2"><summary className="font-semibold">Search a verified evidence timeline</summary>
       <form className="grid sm:grid-cols-2 gap-2" onSubmit={e=>{e.preventDefault();void run(()=>timeline());}}>

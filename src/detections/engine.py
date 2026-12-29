@@ -748,6 +748,28 @@ def _build_rule_from_dict(raw: Dict[str, Any], source_file: str) -> DetectionRul
     )
 
 
+def _bounded_rule(value: Any) -> None:
+    nodes = 0
+    ancestors = set()
+
+    def visit(item, depth):
+        nonlocal nodes
+        nodes += 1
+        if nodes > 20000 or depth > 64:
+            raise ValueError("Rule structure limit exceeded")
+        if not isinstance(item, (dict, list, tuple)):
+            return
+        key = id(item)
+        if key in ancestors:
+            raise ValueError("Cyclic rule object")
+        ancestors.add(key)
+        for child in (item.values() if isinstance(item, dict) else item):
+            visit(child, depth + 1)
+        ancestors.remove(key)
+
+    visit(value, 0)
+
+
 def load_rule_from_file(rule_path: str) -> Optional[DetectionRule]:
     """Load a detection rule from a YAML or JSON file.
 
@@ -762,7 +784,11 @@ def load_rule_from_file(rule_path: str) -> Optional[DetectionRule]:
         A validated :class:`DetectionRule`, or ``None`` with a warning
         logged when the file is invalid or the rule is inactive.
     """
-    path = Path(rule_path).resolve()
+    supplied = Path(rule_path)
+    if supplied.is_symlink():
+        log.warning("Symbolic-link rule rejected")
+        return None
+    path = supplied.resolve()
     if not path.is_file():
         log.warning("Rule file not found: %s", path)
         return None
@@ -778,8 +804,11 @@ def load_rule_from_file(rule_path: str) -> Optional[DetectionRule]:
         return None
 
     try:
+        if path.stat().st_size > 1024 * 1024:
+            log.error("Rule file exceeds size limit")
+            return None
         raw_text = path.read_text(encoding="utf-8")
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         log.error("Cannot read rule file %s: %s", path, exc)
         return None
 
@@ -788,7 +817,8 @@ def load_rule_from_file(rule_path: str) -> Optional[DetectionRule]:
             raw = json.loads(raw_text)
         else:
             raw = yaml.safe_load(raw_text)
-    except (json.JSONDecodeError, yaml.YAMLError) as exc:
+        _bounded_rule(raw)
+    except (ValueError, RecursionError, yaml.YAMLError) as exc:
         log.error("Parse error in rule file %s: %s", path, exc)
         return None
 
@@ -844,7 +874,10 @@ def load_rules_from_directory(
         return []
 
     rules: List[DetectionRule] = []
-    for entry in sorted(dir_path.iterdir()):
+    entries = sorted(dir_path.iterdir())
+    if len(entries) > 1024:
+        raise ValueError("Rule directory limit exceeded")
+    for entry in entries:
         if entry.suffix.lower() not in extensions:
             continue
         rule = load_rule_from_file(str(entry))

@@ -1,3 +1,5 @@
+import {boundedRule} from './ruleSafety.ts';
+import {spreadsheetCell} from './csvSafety.ts';
 import { serializeDeterministic, validateNormalizedEvent } from './normalizer.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -444,6 +446,7 @@ export function loadDetectionRules(
   if (!fs.existsSync(rulesDir)) return [];
 
   const entries = fs.readdirSync(rulesDir).sort();
+  if(entries.length>1024)throw Error('Rule directory limit exceeded');
   const rules: DetectionRule[] = [];
 
   for (const entry of entries) {
@@ -452,12 +455,14 @@ export function loadDetectionRules(
 
     const fullPath = path.join(rulesDir, entry);
     try {
+      const info=fs.lstatSync(fullPath);if(!info.isFile()||info.size>1024*1024)continue;
       const text = fs.readFileSync(fullPath, 'utf-8');
       const raw = (ext === '.json' ? JSON.parse(text) : loadYaml(text)) as Record<
         string,
         unknown
       >;
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue;
+      boundedRule(raw);
 
       const errors = validateRuleDict(raw);
       if (errors.length > 0) continue;
@@ -551,7 +556,7 @@ export function runDetectionEngine(
 }
 
 function escapeCsvCell(value: unknown): string {
-  const str = String(value ?? '');
+  const str = spreadsheetCell(value);
   if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
     return `"${str.replace(/"/g, '""')}"`;
   }

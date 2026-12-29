@@ -193,7 +193,7 @@ const SEVERITY_BADGE: Record<Severity, string> = {
 };
 
 export default function App() {
-  const [session,setSession] = useState<{role:string;secured:boolean;token:string}|null>(null);
+  const [session,setSession] = useState<{role:string;secured:boolean;token:string;actorId?:string}|null>(null);
   const [error,setError] = useState('');
   async function login(token:string) {
     try {
@@ -226,7 +226,7 @@ export default function App() {
   return <div className="min-h-screen bg-slate-950">
     {session.secured && <div className="max-w-7xl mx-auto p-4 space-y-3">
       <div className="flex justify-end gap-4 text-sm text-slate-300">
-        {session.role}
+        {session.actorId??session.role} ({session.role})
         <button className="text-cyan-300" onClick={()=>location.reload()}>Sign out</button>
       </div>
       <CaseStore api={api} role={session.role}/>

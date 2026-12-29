@@ -2,13 +2,14 @@ import type { Express, Response } from 'express';
 import { fork } from 'node:child_process';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, realpathSync, statSync } from 'node:fs';
-import { statfs, access, appendFile, mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { statfs, access, lstat, mkdir, open, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { metrics } from './security.ts';
 import { installForensics } from './forensics.ts';
+import { installAuditJournal } from './auditJournal.ts';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 class CaseError extends Error {
@@ -23,7 +24,7 @@ function analyze(dir:string,format:string,name:string,sha:string) {
   return new Promise<Record<string,unknown>>((accept,reject)=>{
     const child = fork(fileURLToPath(new URL('./analyze.ts',import.meta.url)),[],{
       execArgv:['--import','tsx','--max-old-space-size=1536'], silent:true,
-      env:{...process.env,WLI_TOKEN:'',WLI_REVIEWER_TOKEN:'',WLI_MONITOR_TOKEN:''},
+      env:Object.fromEntries(Object.entries(process.env).filter(([name])=>['PATH','SYSTEMROOT','WINDIR','TEMP','TMP','TMPDIR','HOME','USERPROFILE','LANG','LC_ALL','TZ'].includes(name.toUpperCase()))),
     });
     child.stdout?.resume();
     child.stderr?.resume();
@@ -73,8 +74,12 @@ export function installCases(app:Express) {
         cases:(await readdir(dir)).filter(id=>uuid.test(id)).length});
     } catch { res.status(503).json({error:'Storage unavailable'}); }
   });
-  const audit = (role:string, action:string, id:string) => appendFile(join(dir,'audit.jsonl'),
-    JSON.stringify({at:new Date().toISOString(),role,action,id})+'\n',{mode:0o600,flush:true});
+  const auditJournal=installAuditJournal(dir,sign);
+  const audit=(role:string,action:string,id:string,actor?:string)=>auditJournal.append(role,action,id,actor);
+  app.get('/api/audit',async(_req,res)=>{
+    try{res.json(await auditJournal.verify());}
+    catch{res.status(409).json({verified:false,error:'Audit integrity check failed'});}
+  });
   function mismatch():never {
     metrics.integrityFailures++;
     throw new CaseError(409,'Case integrity check failed');
@@ -82,8 +87,13 @@ export function installCases(app:Express) {
   async function manifest(id:string) {
     if (!uuid.test(id)) throw new CaseError(404,'Unknown case');
     let text;
-    try { text = await readFile(join(dir,id,'manifest'),'utf8'); }
-    catch { throw new CaseError(404,'Unknown case'); }
+    try {
+      const folder=await lstat(join(dir,id));
+      if(!folder.isDirectory())return mismatch();
+      const f=await lstat(join(dir,id,'manifest'));
+      if(!f.isFile()||f.size>64*1024)return mismatch();
+      text=await readFile(join(dir,id,'manifest'),'utf8');
+    }catch(e) { if(e instanceof CaseError)throw e; throw new CaseError(404,'Unknown case'); }
     const [mac,body] = text.split('\n');
     if (!body || sign(body)!==mac || text!==mac+'\n'+body) mismatch();
     const record = JSON.parse(body);
@@ -140,13 +150,13 @@ export function installCases(app:Express) {
         created:new Date().toISOString(),...analysis};
       const body = JSON.stringify(record);
       await writeFile(join(stage,'manifest'),sign(body)+'\n'+body,{mode:0o600,flag:'wx',flush:true});
-      await audit(res.locals.role,'publish',id);
+      await audit(res.locals.role,'publish',id,res.locals.actor);
       await rename(stage,join(dir,id));
       metrics.stored++;
       res.status(201).json(record);
     } catch (err) {
       await rm(stage,{recursive:true,force:true}).catch(()=>{});
-      await audit(res.locals.role,'rejected',id).catch(()=>{});
+      await audit(res.locals.role,'rejected',id,res.locals.actor).catch(()=>{});
       fail(res,err);
     } finally { metrics.active--; }
   });
@@ -158,6 +168,8 @@ export function installCases(app:Express) {
       if (!['input','results','verify'].includes(part)) throw new CaseError(404,'Unknown case item');
       const record = await manifest(id);
       for (const item of ['input','results']) {
+        const info=await lstat(join(dir,id,item)).catch(()=>mismatch());
+        if(!info.isFile())mismatch();
         const handle = await open(join(dir,id,item),'r').catch(()=>mismatch());
         try {
           const hash = createHash('sha256');
@@ -166,12 +178,12 @@ export function installCases(app:Express) {
           if (item===part) download=handle;
         } finally { if (handle!==download) await handle.close(); }
       }
-      await audit(res.locals.role,part,id);
+      await audit(res.locals.role,part,id,res.locals.actor);
       if (part==='verify') return res.json({verified:true,...record});
       res.attachment(id+'.'+(part==='input'?record.format:'results.jsonl'));
       await pipeline(download!.createReadStream({start:0,autoClose:false}),res);
     } catch (err) {
-      await audit(res.locals.role,'read_failed',uuid.test(id)?id:'unknown').catch(()=>{});
+      await audit(res.locals.role,'read_failed',uuid.test(id)?id:'unknown',res.locals.actor).catch(()=>{});
       fail(res,err);
     } finally { await download?.close(); }
   });

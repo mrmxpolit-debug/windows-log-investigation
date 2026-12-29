@@ -1,11 +1,11 @@
 import {createHash} from 'node:crypto';
 import {createReadStream} from 'node:fs';
-import {readFile} from 'node:fs/promises';
+import {lstat,readFile} from 'node:fs/promises';
 import {normalizeEventXml,validateNormalizedEvent} from './normalizer.ts';
 import type {NormalizedEvent,DetectionFinding} from './types.ts';
 
 export type Manifest = {id:string;name:string;format:string;bytes:number;sha256:string;results_sha256:string;created:string;
-  expectedMatched:boolean;events_read:number;events_valid:number;events_malformed:number;findings:number;correlations:number;links:number};
+  expectedMatched:boolean;result_bytes?:number;events_read:number;events_valid:number;events_malformed:number;findings:number;correlations:number;links:number};
 export const hash=(v:Buffer|string)=>createHash('sha256').update(v).digest('hex');
 const cmp=(a:string,b:string)=>a<b?-1:a>b?1:0;
 
@@ -32,6 +32,7 @@ async function verifiedLines(path:string,expected:string,limit:number,consume:(l
 }
 
 export async function scanEvents(path:string,record:Manifest,consume:(event:NormalizedEvent)=>void){
+  const info=await lstat(path);if(!info.isFile()||info.size!==record.bytes||info.size>128*1024*1024)throw Error('Evidence size or file identity mismatch');
   let read=0,valid=0;
   function accept(value:unknown){
     if(++read>200000)throw Error('Record limit');
@@ -59,7 +60,7 @@ const short=(s:string|null)=>s===null?null:s.slice(0,256);
 export function summarizeEvent(e:NormalizedEvent):EventSummary{
   const time=e.timestamp_utc&&Number.isFinite(Date.parse(e.timestamp_utc))?new Date(e.timestamp_utc).toISOString():null;
   return {timestampUtc:time,eventId:short(e.event_id),recordId:short(e.record_id),channel:short(e.channel),
-    computer:short(e.computer),userSid:short(e.user_sid),process:short(e.process_name),sourceFile:e.source_file,
+    computer:short(e.computer),userSid:short(e.user_sid),process:short(e.process_name),sourceFile:short(e.source_file)!,
     sourceSha256:e.source_sha256};
 }
 export function compareEvents(a:EventSummary,b:EventSummary){
@@ -93,10 +94,11 @@ export type FindingSummary={id:string;ruleId:string;title:string;severity:string
   {sourceFile:string|null;sourceSha256:string|null;eventId:string|null;recordId:string|null}[];referenceCount:number};
 export function summarizeFinding(f:DetectionFinding):FindingSummary{
   return {id:f.id,ruleId:f.rule_id,title:f.title,severity:f.severity,confidence:f.confidence,sourceComputer:f.source_computer,
-    references:f.event_references.slice(0,20).map(r=>({sourceFile:r.source_file,sourceSha256:r.source_sha256,eventId:r.event_id,recordId:r.record_id})),
+    references:f.event_references.slice(0,20).map(r=>({sourceFile:short(r.source_file),sourceSha256:r.source_sha256,eventId:short(r.event_id),recordId:short(r.record_id)})),
     referenceCount:f.event_references.length};
 }
 export async function scanFindings(path:string,record:Manifest,consume:(f:FindingSummary)=>void){
+  const info=await lstat(path);if(!info.isFile()||info.size>512*1024*1024||record.result_bytes!==undefined&&info.size!==record.result_bytes)throw Error('Result size or file identity mismatch');
   let findings=0,correlations=0,links=0;
   // Correlation rows can be large. We only need their kind; their complete bytes
   // are authenticated by the digest, and the full results remain downloadable.

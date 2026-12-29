@@ -1,14 +1,14 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { lstat, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { json, type Express, type Response } from 'express';
 import { hash, summarizeEvidence, scanEvents, summarizeEvent, compareEvents, scanFindings, parsePage, textFilter, dateFilter } from './forensicData.ts';
 import type { Manifest, EventSummary, FindingSummary } from './forensicData.ts';
 
-type Entry = {at:string;role:string;kind:'note'|'custody'|'status'|'disposition';text:string;findingId?:string;disposition?:'unreviewed'|'confirmed'|'false_positive'|'needs_review'};
+type Entry = {at:string;role:string;actor?:string;kind:'note'|'custody'|'status'|'disposition';text:string;findingId?:string;disposition?:'unreviewed'|'confirmed'|'false_positive'|'needs_review'};
 type Workspace = {version:1;caseId:string;evidenceSha256:string;revision:number;status:'open'|'review'|'closed';entries:Entry[]};
 type Options = {dir:string; manifest:(id:string)=>Promise<Manifest>; sign:(body:string)=>string;
-  audit:(role:string,action:string,id:string)=>Promise<void>; mismatch:()=>never; fail:(res:Response,error:unknown)=>unknown};
+  audit:(role:string,action:string,id:string,actor?:string)=>Promise<void>; mismatch:()=>never; fail:(res:Response,error:unknown)=>unknown};
 const statuses = ['open','review','closed'] as const;
 const dispositions=['unreviewed','confirmed','false_positive','needs_review'] as const;
 function textReport(report:Record<string,any>){
@@ -28,7 +28,7 @@ export function installForensics(app:Express,{dir,manifest,sign,audit,mismatch,f
   const file=(id:string)=>join(dir,id,'workspace');
   async function load(record:Manifest):Promise<Workspace>{
     let text:string;
-    try{text=await readFile(file(record.id),'utf8');}
+    try{const info=await lstat(file(record.id));if(!info.isFile()||info.size>5*1024*1024)return mismatch();text=await readFile(file(record.id),'utf8');}
     catch(e){if((e as NodeJS.ErrnoException).code!=='ENOENT')throw e;
       return {version:1,caseId:record.id,evidenceSha256:record.sha256,revision:0,status:'open',entries:[]};}
     const i=text.indexOf('\n'),body=text.slice(i+1);
@@ -67,11 +67,11 @@ export function installForensics(app:Express,{dir,manifest,sign,audit,mismatch,f
         }catch{return mismatch();}finally{reporting=false;}
       }
       const next:Workspace={...old,revision:old.revision+1,status:kind==='status'?text as Workspace['status']:old.status,
-        entries:[...old.entries,{at:new Date().toISOString(),role:'analyst',kind,text:text.trim(),...(kind==='disposition'?{findingId,disposition}:{})}]};
+        entries:[...old.entries,{at:new Date().toISOString(),role:'analyst',actor:res.locals.actor,kind,text:text.trim(),...(kind==='disposition'?{findingId,disposition}:{})}]};
       const body=JSON.stringify(next);
       temp=file(id)+'.'+randomUUID()+'.tmp';
       await writeFile(temp,sign('workspace-v1\n'+body)+'\n'+body,{flag:'wx',mode:0o600,flush:true});
-      await audit('analyst','workspace_'+kind,id);
+      await audit('analyst','workspace_'+kind,id,res.locals.actor);
       await rename(temp,file(id));temp=undefined;
       res.status(201).json(next);
     }catch(e){fail(res,e);}finally{if(temp)await rm(temp,{force:true}).catch(()=>{});locks.delete(id);}
@@ -96,7 +96,7 @@ export function installForensics(app:Express,{dir,manifest,sign,audit,mismatch,f
         await scanFindings(join(dir,record.id,'results'),record,()=>{});
       }catch{return mismatch();}
       items.sort(compareEvents);
-      await audit(res.locals.role,'forensic_timeline',record.id);
+      await audit(res.locals.role,'forensic_timeline',record.id,res.locals.actor);
       res.json({total:items.length,items:items.slice(page.offset,page.offset+page.limit),next:page.offset+page.limit<items.length?page.offset+page.limit:null});
     }catch(e){fail(res,e);}finally{reporting=false;}
   });
@@ -117,7 +117,7 @@ export function installForensics(app:Express,{dir,manifest,sign,audit,mismatch,f
         });
       }catch{return mismatch();}
       const review=new Map(workspace.entries.filter(x=>x.kind==='disposition').map(x=>[x.findingId,x]));
-      await audit(res.locals.role,'forensic_findings',record.id);
+      await audit(res.locals.role,'forensic_findings',record.id,res.locals.actor);
       res.json({total,items:items.map(f=>({...f,review:review.get(f.id)??null})),next:page.offset+page.limit<total?page.offset+page.limit:null});
     }catch(e){fail(res,e);}finally{reporting=false;}
   });
@@ -138,10 +138,10 @@ export function installForensics(app:Express,{dir,manifest,sign,audit,mismatch,f
           'Findings and correlations are investigative leads, not proof of wrongdoing.',
           'Analyst notes and custody statements are user-entered, not independent identity or transfer verification.',
           'Top SID, host and process tables are limited to 25 entries. UTC bounds use millisecond precision.',
-          'Finding preview contains at most 50 findings and 20 references each; full verified result records are downloadable.',
+          'Finding preview contains at most 50 findings and 20 references each; full verified result records are downloadable. Display fields are limited to 256 characters.',
           'A signed workspace detects modification but not restoration or removal by a privileged storage administrator.'
         ]};
-      await audit(res.locals.role,'forensic_report',record.id);
+      await audit(res.locals.role,'forensic_report',record.id,res.locals.actor);
       const asText=req.query.format==='text';
       const body=asText?textReport(report):JSON.stringify(report,null,2)+'\n';
       res.set('X-Report-SHA256',hash(body));

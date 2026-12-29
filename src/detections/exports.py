@@ -65,6 +65,13 @@ def write_findings_jsonl(findings: List[DetectionFinding], out_path: Path) -> No
     log.info("Wrote %d findings to %s", len(findings), out_path)
 
 
+def spreadsheet_cell(value: str) -> str:
+    stripped = value.lstrip(" \t\r\n\ufeff")
+    if (stripped and stripped[0] in "=+-@") or value.startswith(("\t", "\r", "\n")):
+        return "'" + value
+    return value
+
+
 def write_findings_csv(findings: List[DetectionFinding], out_path: Path) -> None:
     """Write all findings to a CSV file with a fixed column schema."""
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -103,5 +110,5 @@ def write_findings_csv(findings: List[DetectionFinding], out_path: Path) -> None
                 ),
                 "status": f.status.value,
             }
-            writer.writerow(row)
+            writer.writerow({key: spreadsheet_cell(str(value)) for key, value in row.items()})
     log.info("Wrote %d findings to %s", len(findings), out_path)

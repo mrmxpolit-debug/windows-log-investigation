@@ -8,7 +8,7 @@ def package():
     release = Path("reports")
     release.mkdir(exist_ok=True)
     archive = release/"wli-dfp.zip"
-    files = [Path(name) for name in ("docs/phase4.md", "docs/phase35.md", "docs/phase33.md", "docs/phase34.md", "README.md", "server.ts", "requirements.txt", "package.json",
+    files = [Path(name) for name in ("docs/phase5.md", "docs/phase4.md", "docs/phase3-closure.md", "docs/phase35.md", "docs/phase33.md", "docs/phase34.md", "README.md", "server.ts", "requirements.txt", "package.json",
                                      "bun.lock", "tsconfig.json", "dist/index.html")]
     for pattern in ("dist/assets/*.js", "dist/assets/*.css", "server/*.ts", "src/**/*.py",
                     "configs/*/*.yaml", "schemas/*.json", "tests/fixtures/phase1/synthetic-*.xml"):

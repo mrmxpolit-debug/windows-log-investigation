@@ -1,3 +1,5 @@
+import {boundedRule} from './ruleSafety.ts';
+import {spreadsheetCell} from './csvSafety.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -664,17 +666,22 @@ export function loadCorrelationRules(
 ): CorrelationRule[] {
   if (!fs.existsSync(rulesDir)) return [];
   const entries = fs.readdirSync(rulesDir).sort();
+  if(entries.length>1024)throw Error('Rule directory limit exceeded');
   const rules: CorrelationRule[] = [];
 
   for (const entry of entries) {
     const ext = path.extname(entry).toLowerCase();
     if (ext !== '.yaml' && ext !== '.yml') continue;
     try {
-      const raw = loadYaml(fs.readFileSync(path.join(rulesDir, entry), 'utf-8')) as Record<
+      const fullPath=path.join(rulesDir,entry),info=fs.lstatSync(fullPath);if(!info.isFile()||info.size>1024*1024)continue;
+      const raw = loadYaml(fs.readFileSync(fullPath, 'utf-8')) as Record<
         string,
         unknown
       >;
-      if (!raw || raw.type !== 'correlation') continue;
+      if (!raw || raw.type !== 'correlation'||typeof raw.id!=='string'||typeof raw.title!=='string'||!raw.condition||typeof raw.condition!=='object') continue;
+      boundedRule(raw);
+      const minimum=Number(raw.min_findings??2),window=raw.max_time_window_minutes==null?null:Number(raw.max_time_window_minutes);
+      if(!Number.isSafeInteger(minimum)||minimum<2||minimum>200000||window!==null&&(!Number.isFinite(window)||window<=0))continue;
 
       rules.push({
         id: String(raw.id),
@@ -851,7 +858,7 @@ export function runCorrelationPipeline(
 }
 
 function escapeCsvCell(value: unknown): string {
-  const str = String(value ?? '');
+  const str = spreadsheetCell(value);
   if (str.includes(',') || str.includes('"') || str.includes('\n') || str.includes('\r')) {
     return `"${str.replace(/"/g, '""')}"`;
   }

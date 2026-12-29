@@ -20,9 +20,10 @@ export function CaseStore({api,role}:{api:RequestApi;role:string}) {
     if (!status.ok) throw Error('Monitoring unavailable. Check your access.');
     setMetrics(await status.json());
     if (role==='monitor') {
-      const [storage,health] = await Promise.all([api('/api/storage'),api('/api/health')]);
+      const [storage,health,audit] = await Promise.all([api('/api/storage'),api('/api/health'),api('/api/audit')]);
       const {freeBytes,cases} = await storage.json();
-      setMetrics(old=>({...old,freeBytes,cases,storageStatus:storage.status,ruleStatus:health.status}));
+      const auditState=await audit.json();
+      setMetrics(old=>({...old,freeBytes,cases,storageStatus:storage.status,ruleStatus:health.status,auditStatus:audit.status,auditEntries:auditState.entries??0}));
       return;
     }
     const response = await api('/api/cases?after='+cursor);

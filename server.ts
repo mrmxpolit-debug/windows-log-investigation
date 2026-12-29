@@ -124,7 +124,11 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     const detectionRules = loadDetectionRules();
     const correlationRules = loadCorrelationRules();
-    const ready = detectionRules.length >= 14 && correlationRules.length >= 3;
+    const enabled=new Set(detectionRules.filter(r=>r.is_active).map(r=>r.id));
+    const chains=new Set(correlationRules.filter(r=>r.is_active).map(r=>r.id));
+    const unique=new Set(detectionRules.map(r=>r.id)).size===detectionRules.length&&new Set(correlationRules.map(r=>r.id)).size===correlationRules.length;
+    const ready=unique&&Array.from({length:14},(_,i)=>'win-sec-'+String(i+1).padStart(4,'0')).every(id=>enabled.has(id))
+      &&Array.from({length:3},(_,i)=>'win-cor-'+String(i+1).padStart(4,'0')).every(id=>chains.has(id));
     res.status(ready ? 200 : 503).json({
       status: ready ? 'ok' : 'degraded',
       platform: 'Windows Log Investigation & Digital Forensics Platform',
@@ -162,6 +166,7 @@ async function startServer() {
       const cleanSourceFile = String(sourceFile).trim() || 'evidence.xml';
       const sourceSha256 = computeSha256(xml);
       const events = normalizeEventXml(xml, cleanSourceFile, sourceSha256);
+      if(events.length>50000)return res.status(413).json({error:'Temporary investigation record limit exceeded; use saved intake'});
       const payload = buildInvestigationResponse({
         sourceFile: cleanSourceFile,
         sourceSha256,
@@ -190,6 +195,7 @@ async function startServer() {
       let malformedLines = 0;
 
       const lines = jsonl.split(/\r?\n/);
+      if(lines.length>50001)return res.status(413).json({error:'Temporary investigation record limit exceeded; use saved intake'});
       lines.forEach((rawLine, idx) => {
         const line = rawLine.trim();
         if (!line) return;
@@ -206,6 +212,7 @@ async function startServer() {
         return res.status(400).json({ error: lineErrors.join('; ') });
       }
 
+      if(events.length>50000)return res.status(413).json({error:'Temporary investigation record limit exceeded; use saved intake'});
       const payload = buildInvestigationResponse({
         sourceFile: cleanSourceFile,
         sourceSha256,
@@ -227,6 +234,7 @@ async function startServer() {
         data: unknown[];
       };
 
+      if(Array.isArray(data)&&data.length>50000)return res.status(413).json({error:'Export record limit exceeded'});
       if (!Array.isArray(data)) {
         return res.status(400).json({ error: 'data must be an array' });
       }
