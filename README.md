@@ -2,6 +2,10 @@
 
 A platform with Python analysis tools and a separate React and TypeScript dashboard for ingesting, normalizing, analyzing, and investigating Windows Event Log data. The project aims to provide a reproducible and evidence-preserving workflow for digital forensics and security event investigation.
 
+## Phase 3.3
+
+[Reconstruct process lineage and attack sequences across evidence sources](docs/phase33.md). The guide includes limits, interpretation and benchmark commands.
+
 ## Phase 3.2 verification
 
 Run from the repository root. The dashboard uses the TypeScript engine. Both implementations load the shared YAML rules and run the cases in `tests/fixtures/phase32.json`.

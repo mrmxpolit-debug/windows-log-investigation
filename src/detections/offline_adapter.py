@@ -29,8 +29,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional
 
+from src.detections.reconstruction import reconstruct
 from src.detections.engine import (
-    evaluate_rule,
+    _evaluate_batch,
     event_errors,
     load_rules_from_directory,
     register_rules,
@@ -218,7 +219,7 @@ def run_offline_detection(
     results: List[DetectionExecutionResult] = []
     for rule_id, rule in registry.items():
         try:
-            result = evaluate_rule(rule, events_all)
+            result = _evaluate_batch(rule, events_all, validated=True)
             results.append(result)
             log.info(
                 "Rule %s: %d findings from %d events",
@@ -258,6 +259,8 @@ def run_offline_detection(
     )
 
     # Write outputs
+    summary["reconstruction"] = reconstruct(events_all, all_findings)
+
     if output_jsonl:
         _write_findings_jsonl(all_findings, Path(output_jsonl))
 

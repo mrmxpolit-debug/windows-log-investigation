@@ -1,3 +1,4 @@
+import { findingIndex, recordKey, reconstruct } from './server/reconstruction.ts';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -56,6 +57,8 @@ function buildInvestigationResponse(params: {
   const detectionRun = runDetectionEngine(events, detectionRules);
   const correlations = runCorrelationPipeline(detectionRun.findings, correlationRules);
 
+  const index = findingIndex(detectionRun.findings);
+  const reconstruction = reconstruct(events, index);
   const timeline = [...events]
     .sort((a, b) => {
       const ta = a.timestamp_utc ? new Date(a.timestamp_utc).getTime() : 0;
@@ -63,11 +66,7 @@ function buildInvestigationResponse(params: {
       return ta - tb;
     })
     .map((ev) => {
-      const matchedFindings = detectionRun.findings.filter((f) =>
-        f.event_references.some(
-          (er) => er.record_id === ev.record_id && er.source_file === ev.source_file && er.source_sha256 === ev.source_sha256,
-        ),
-      );
+      const matchedFindings = index.get(recordKey(ev)) ?? [];
       return {
         event: ev,
         findingsCount: matchedFindings.length,
@@ -110,6 +109,7 @@ function buildInvestigationResponse(params: {
     findings: detectionRun.findings,
     correlations,
     timeline,
+    reconstruction,
   };
 }
 
@@ -217,7 +217,7 @@ async function startServer() {
   app.post('/api/export', (req, res) => {
     try {
       const { target, format, data } = req.body as {
-        target: 'events' | 'findings' | 'correlations';
+        target: 'events' | 'findings' | 'correlations' | 'reconstruction';
         format: 'jsonl' | 'csv';
         data: unknown[];
       };
@@ -226,7 +226,7 @@ async function startServer() {
         return res.status(400).json({ error: 'data must be an array' });
       }
 
-      if (target === 'events') {
+      if (target === 'events' || target === 'reconstruction') {
         const content =
           data.map((ev) => serializeDeterministic(ev)).join('\n') + (data.length ? '\n' : '');
         res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');

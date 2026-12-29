@@ -1,3 +1,5 @@
+import { ReconstructionView } from './components/ReconstructionView';
+import type { Reconstruction } from '../server/reconstruction';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
@@ -97,6 +99,7 @@ interface CorrelationResult {
 }
 
 interface InvestigationPayload {
+  reconstruction: Reconstruction[];
   provenance: {
     source_file: string;
     source_sha256: string;
@@ -273,30 +276,36 @@ export default function App() {
     void runInvestigation('xml', fix.xml, fix.sourceFile);
   }
 
-  function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      const text = String(reader.result || '');
-      const isJsonl = file.name.toLowerCase().endsWith('.jsonl') || file.name.toLowerCase().endsWith('.json');
-      const mode: 'xml' | 'jsonl' = isJsonl ? 'jsonl' : 'xml';
+  async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    if (!files.length) return;
+    const jsonl = files.every(file => /\.jsonl?$/i.test(file.name));
+    if (files.length > 1 && !jsonl) {
+      setError('Select one XML file or multiple normalized JSONL files.');
+      return;
+    }
+    try {
+      // Preserve each record’s original source_file and source_sha256.
+      const text = (await Promise.all(files.map(file => file.text()))).join('\n');
+      const mode = jsonl ? 'jsonl' : 'xml';
+      const name = files.map(file => file.name).join(', ');
       setInputMode(mode);
-      setSourceFile(file.name);
+      setSourceFile(name);
       setRawInput(text);
-      void runInvestigation(mode, text, file.name);
-    };
-    reader.readAsText(file);
+      await runInvestigation(mode, text, name);
+    } catch (err) {
+      setError((err as Error).message);
+    }
   }
 
-  async function handleExport(target: 'events' | 'findings' | 'correlations', format: 'jsonl' | 'csv') {
+  async function handleExport(target: 'events' | 'findings' | 'correlations' | 'reconstruction', format: 'jsonl' | 'csv') {
     if (!investigation) return;
     const data =
       target === 'events'
         ? investigation.events
         : target === 'findings'
           ? investigation.findings
-          : investigation.correlations;
+          : target === 'reconstruction' ? investigation.reconstruction : investigation.correlations;
 
     const res = await fetch('/api/export', {
       method: 'POST',
@@ -591,9 +600,9 @@ export default function App() {
                 <div className="flex items-center gap-2">
                   <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer transition">
                     <Upload className="w-3.5 h-3.5" />
-                    Upload .xml / .jsonl
+                    Upload XML or JSONL files
                     <input
-                      type="file"
+                      type="file" multiple
                       accept=".xml,.jsonl,.json"
                       onChange={handleFileUpload}
                       className="hidden"
@@ -788,6 +797,10 @@ export default function App() {
         {/* TAB 3: CORRELATIONS */}
         {activeTab === 'correlations' && investigation && (
           <div className="space-y-4">
+            {!!investigation.reconstruction?.length && (
+              <ReconstructionView key={investigation.provenance.source_sha256} links={investigation.reconstruction}
+                onExport={() => void handleExport('reconstruction', 'jsonl')} />
+            )}
             {investigation.correlations.length === 0 ? (
               <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-8 text-center text-sm text-slate-400">
                 No correlation clusters formed for this evidence set (requires 2+ related findings).

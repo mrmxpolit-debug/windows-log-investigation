@@ -405,6 +405,11 @@ def evaluate_rule(
         A :class:`DetectionExecutionResult` with findings, errors, and
         execution statistics.
     """
+    return _evaluate_batch(rule, events, existing_findings, validated=False)
+
+
+def _evaluate_batch(rule, events, existing_findings=None, *, validated):
+    """Only the offline adapter has already validated every input row."""
     t_start = time.monotonic()
     findings: List[DetectionFinding] = []
     errors: List[str] = []
@@ -430,7 +435,7 @@ def evaluate_rule(
     seen = set()
     for event in events:
         events_evaluated += 1
-        issues = event_errors(event)
+        issues = [] if validated else event_errors(event)
         if issues:
             errors.extend(issues)
             continue
