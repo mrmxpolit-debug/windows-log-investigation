@@ -1,0 +1,70 @@
+name: WLI quality and delivery
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.5.0'
+      - run: python -m pip install -r requirements.txt
+      - if: runner.os == 'Windows'
+        run: python -m pip install pywin32
+      - run: bun install --frozen-lockfile
+      - run: npm run lint
+      - run: npm test
+      - name: Run portable tests without the local evidence presence check
+        run: python -m pytest -q -rs --deselect=tests/test_phase2_detection.py::TestPhase1Regression::test_evidence_files_exist --junitxml=reports/pytest.xml
+      - run: python -m quality.evaluate > reports/accuracy.json
+      - if: runner.os == 'Linux'
+        run: python -m quality.performance > reports/performance.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: checks-${{ matrix.os }}
+          path: reports/
+          if-no-files-found: warn
+      - if: runner.os == 'Linux'
+        run: python -m quality.package
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate
+          path: |
+            reports/wli-dfp.zip
+            reports/SHA256SUMS
+          if-no-files-found: error
+  deliver:
+    needs: verify
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate
+      - run: sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wli-dfp-${{ github.sha }}
+          path: |
+            wli-dfp.zip
+            SHA256SUMS
+          if-no-files-found: error

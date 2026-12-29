@@ -308,13 +308,39 @@ function buildFinding(
   return finding;
 }
 
+// Validate and deduplicate once per batch. Do not cache across calls:
+// callers can change records between investigations.
+function prepareEvents(events: NormalizedEvent[]) {
+  const unique: NormalizedEvent[] = [];
+  const errors: string[] = [];
+  const seen = new Set<string>();
+  for (const event of events) {
+    if (!validateNormalizedEvent(event).valid) {
+      errors.push('Invalid normalized event');
+      continue;
+    }
+    const identity = JSON.stringify([event.source_file, event.source_sha256, event.record_id || serializeDeterministic(event)]);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    unique.push(event);
+  }
+  return { unique, errors };
+}
+
 export function evaluateRule(
   rule: DetectionRule,
   events: NormalizedEvent[],
 ): DetectionExecutionResult {
+  return evaluatePrepared(rule, prepareEvents(events));
+}
+
+function evaluatePrepared(
+  rule: DetectionRule,
+  batch: ReturnType<typeof prepareEvents>,
+): DetectionExecutionResult {
   const tStart = performance.now();
   const findings: DetectionFinding[] = [];
-  const errors: string[] = [];
+  const errors = [...batch.errors];
   const warnings: string[] = [];
   let eventsEvaluated = 0;
 
@@ -334,15 +360,7 @@ export function evaluateRule(
 
   const matchedEvents: Array<{ event: NormalizedEvent; matchedFields: string[] }> = [];
 
-  const seen = new Set<string>();
-  for (const event of events) {
-    if (!validateNormalizedEvent(event).valid) {
-      errors.push('Invalid normalized event');
-      continue;
-    }
-    const identity = JSON.stringify([event.source_file, event.source_sha256, event.record_id || serializeDeterministic(event)]);
-    if (seen.has(identity)) continue;
-    seen.add(identity);
+  for (const event of batch.unique) {
     eventsEvaluated += 1;
     try {
       const { matched, matchedFields } = evaluateConditionNode(
@@ -515,7 +533,8 @@ export function runDetectionEngine(
   elapsedSeconds: number;
 } {
   const tStart = performance.now();
-  const results = rules.map((rule) => evaluateRule(rule, events));
+  const batch = prepareEvents(events);
+  const results = rules.map((rule) => evaluatePrepared(rule, batch));
   const findings = [...new Map(results.flatMap(r => r.findings).map(f => [f.id, f])).values()];
 
   const severitySummary: Record<string, number> = {};

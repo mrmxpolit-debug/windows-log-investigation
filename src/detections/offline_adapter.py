@@ -32,6 +32,7 @@ from typing import Any, Dict, Iterator, List, Optional
 from src.detections.reconstruction import reconstruct
 from src.detections.engine import (
     _evaluate_batch,
+    _index_validated,
     event_errors,
     load_rules_from_directory,
     register_rules,
@@ -217,9 +218,10 @@ def run_offline_detection(
 
     # Evaluate each rule
     results: List[DetectionExecutionResult] = []
+    index = _index_validated(events_all)
     for rule_id, rule in registry.items():
         try:
-            result = _evaluate_batch(rule, events_all, validated=True)
+            result = _evaluate_batch(rule, events_all, validated=True, index=index)
             results.append(result)
             log.info(
                 "Rule %s: %d findings from %d events",

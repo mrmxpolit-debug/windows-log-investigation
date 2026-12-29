@@ -408,7 +408,33 @@ def evaluate_rule(
     return _evaluate_batch(rule, events, existing_findings, validated=False)
 
 
-def _evaluate_batch(rule, events, existing_findings=None, *, validated):
+def _index_validated(events):
+    """Deduplicate before indexing so conflicting duplicate rows retain first-row semantics."""
+    unique = {}
+    for event in events:
+        key = event["source_file"], event["source_sha256"], _record_key(event)
+        unique.setdefault(key, event)
+    by_id = {}
+    for event in unique.values():
+        by_id.setdefault(event["event_id"], []).append(event)
+    return list(unique.values()), by_id
+
+
+def _candidates(condition, index):
+    # Only skip a row if the first AND predicate must reject it.
+    # Custom, nested and OR rules still see the full ordered batch.
+    events, by_id = index
+    if isinstance(condition, dict):
+        children = condition.get("and")
+        first = children[0] if isinstance(children, list) and children else condition
+        if (isinstance(first, dict) and set(first) == {"field", "operator", "value"}
+                and first["field"] == "event_id" and first["operator"] == "=="
+                and isinstance(first["value"], str)):
+            return by_id.get(first["value"], ())
+    return events
+
+
+def _evaluate_batch(rule, events, existing_findings=None, *, validated, index=None):
     """Only the offline adapter has already validated every input row."""
     t_start = time.monotonic()
     findings: List[DetectionFinding] = []
@@ -433,17 +459,20 @@ def _evaluate_batch(rule, events, existing_findings=None, *, validated):
     matched_events: List[Tuple[Dict[str, Any], List[str]]] = []
 
     seen = set()
+    if index is not None:
+        events_evaluated = len(events)
+        events = _candidates(rule.conditions, index)
     for event in events:
-        events_evaluated += 1
-        issues = [] if validated else event_errors(event)
-        if issues:
-            errors.extend(issues)
-            continue
-        identity = _make_finding_id(rule.id, event["source_file"], event["source_sha256"],
-                                    _record_key(event))
-        if identity in seen:
-            continue
-        seen.add(identity)
+        if index is None:
+            events_evaluated += 1
+            issues = [] if validated else event_errors(event)
+            if issues:
+                errors.extend(issues)
+                continue
+            identity = event["source_file"], event["source_sha256"], _record_key(event)
+            if identity in seen:
+                continue
+            seen.add(identity)
         try:
             matched, matched_fields = _evaluate_condition_node(
                 event, rule.conditions
