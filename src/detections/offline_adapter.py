@@ -31,6 +31,7 @@ from typing import Any, Dict, Iterator, List, Optional
 
 from src.detections.engine import (
     evaluate_rule,
+    event_errors,
     load_rules_from_directory,
     register_rules,
 )
@@ -51,46 +52,12 @@ log = logging.getLogger(__name__)
 # Normalized event contract — required fields from Phase 1 schema
 # ---------------------------------------------------------------------------
 
-_REQUIRED_FIELDS = {
-    "event_id",
-    "record_id",
-    "timestamp",
-    "timestamp_utc",
-    "provider",
-    "channel",
-    "computer",
-    "host",
-    "user_sid",
-    "user_name",
-    "domain",
-    "process_name",
-    "process_path",
-    "process_id",
-    "parent_process_id",
-    "command_line",
-    "event_data",
-    "user_data",
-    "source_file",
-    "source_sha256",
-}
-
-
 def _validate_event_contract(event: Dict[str, Any]) -> List[str]:
     """Return a list of contract violations for a normalized event dict.
 
     An empty list means the event satisfies the Phase 1 normalized schema.
     """
-    errors: List[str] = []
-    missing = _REQUIRED_FIELDS - set(event.keys())
-    if missing:
-        errors.append(f"Missing required fields: {sorted(missing)}")
-    if "source_file" in event and not event["source_file"]:
-        errors.append("source_file must not be empty")
-    if "source_sha256" in event and not event.get("source_sha256"):
-        errors.append("source_sha256 must not be empty")
-    if "event_data" in event and not isinstance(event["event_data"], dict):
-        errors.append("event_data must be a dict")
-    return errors
+    return event_errors(event)
 
 
 def _iter_jsonl(path: Path) -> Iterator[tuple[int, Any]]:
@@ -219,10 +186,12 @@ def run_offline_detection(
     events_read = 0
 
     for lineno, obj in _iter_jsonl(jsonl_file):
+        if max_events is not None and events_read >= max_events:
+            break
+        events_read += 1
         if obj is None:
             events_malformed += 1
             continue
-        events_read += 1
 
         contract_errors = _validate_event_contract(obj)
         if contract_errors:
@@ -235,10 +204,6 @@ def run_offline_detection(
             continue
 
         events_all.append(obj)
-
-        if max_events is not None and events_read >= max_events:
-            log.info("max_events=%d reached; stopping read", max_events)
-            break
 
     events_valid = len(events_all)
     log.info(

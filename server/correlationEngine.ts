@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { load as loadYaml } from 'js-yaml';
-import { matchConditionPair } from './detectionEngine.ts';
+import { entityKeys, matchConditionPair } from './detectionEngine.ts';
 import type {
   Confidence,
   CorrelationConfidence,
@@ -217,7 +217,8 @@ function correlateSharedUser(
 ): CorrelationResult[] {
   const groups = new Map<string, DetectionFinding[]>();
   for (const f of findings) {
-    const key = `${f.rule_id}\u0000${f.source_computer ?? 'unknown'}`;
+    const key = entityKeys.get(f)?.user;
+    if (!key) continue;
     const list = groups.get(key) ?? [];
     list.push(f);
     groups.set(key, list);
@@ -228,12 +229,10 @@ function correlateSharedUser(
     if (rawGroup.length < 2) continue;
     const group = sortByDetectedAt(rawGroup);
     if (!withinTimeDelta(group, maxTimeDeltaSeconds)) continue;
-    const [ruleId] = key.split('\u0000');
-
     const members = assignRoles(group, 'shared_user', (f) => ({
       strategy: 'shared_user',
-      primary_key: `${f.rule_id}@${f.source_computer ?? 'unknown'}`,
-      primary_field: 'rule_id+source_computer',
+      primary_key: key,
+      primary_field: 'user_identity+source_computer',
       supporting_keys: [f.rule_id],
       supporting_fields: ['rule_id', 'source_computer'],
       time_delta_seconds: null,
@@ -251,8 +250,8 @@ function correlateSharedUser(
         strategy: 'shared_user',
         primaryExplanation: {
           strategy: 'shared_user',
-          primary_key: `user_correlation_${ruleId}`,
-          primary_field: 'rule_id+source_computer',
+          primary_key: key,
+          primary_field: 'user_identity+source_computer',
           supporting_keys: group.map((f) => f.rule_id),
           supporting_fields: ['rule_id', 'source_computer'],
           time_delta_seconds: null,
@@ -278,7 +277,8 @@ function correlateSharedHost(
 ): CorrelationResult[] {
   const groups = new Map<string, DetectionFinding[]>();
   for (const f of findings) {
-    const host = f.source_computer ?? 'unknown';
+    const host = f.source_computer?.trim().toLowerCase();
+    if (!host || host === '-' || host === 'unknown') continue;
     const list = groups.get(host) ?? [];
     list.push(f);
     groups.set(host, list);
@@ -338,15 +338,8 @@ function correlateProcess(
 ): CorrelationResult[] {
   const groups = new Map<string, DetectionFinding[]>();
   for (const f of findings) {
-    let procKey: string | null = null;
-    for (const mf of f.evidence?.matched_fields ?? []) {
-      const low = mf.toLowerCase();
-      if (low.includes('process') || low.includes('command')) {
-        procKey = mf;
-        break;
-      }
-    }
-    if (!procKey) procKey = f.rule_id;
+    const procKey = entityKeys.get(f)?.process;
+    if (!procKey) continue;
     const list = groups.get(procKey) ?? [];
     list.push(f);
     groups.set(procKey, list);
@@ -361,7 +354,7 @@ function correlateProcess(
     const members = assignRoles(group, 'process', (f) => ({
       strategy: 'process',
       primary_key: procKey,
-      primary_field: 'process_path',
+      primary_field: 'process_id+source_computer',
       supporting_keys: [f.rule_id],
       supporting_fields: ['rule_id'],
       time_delta_seconds: null,
@@ -380,7 +373,7 @@ function correlateProcess(
         primaryExplanation: {
           strategy: 'process',
           primary_key: procKey,
-          primary_field: 'process_path',
+          primary_field: 'process_id+source_computer',
           supporting_keys: group.map((f) => f.rule_id),
           supporting_fields: ['rule_id'],
           time_delta_seconds: null,
@@ -406,13 +399,11 @@ function correlateLogonSession(
 ): CorrelationResult[] {
   const groups = new Map<string, DetectionFinding[]>();
   for (const f of findings) {
-    const evIds = f.evidence?.event_ids ?? [];
-    if (evIds.includes('4624') || f.rule_id === 'win-sec-0001' || f.rule_id === 'win-sec-0002') {
-      const key = `${f.source_computer ?? 'unknown'}:${f.rule_id}`;
-      const list = groups.get(key) ?? [];
-      list.push(f);
-      groups.set(key, list);
-    }
+    const key = entityKeys.get(f)?.session;
+    if (!key) continue;
+    const list = groups.get(key) ?? [];
+    list.push(f);
+    groups.set(key, list);
   }
 
   const results: CorrelationResult[] = [];
@@ -420,12 +411,12 @@ function correlateLogonSession(
     if (rawGroup.length < 2) continue;
     const group = sortByDetectedAt(rawGroup);
     if (!withinTimeDelta(group, maxTimeDeltaSeconds)) continue;
-    const [computer] = key.split(':');
+
 
     const members = assignRoles(group, 'logon_session', (f) => ({
       strategy: 'logon_session',
       primary_key: key,
-      primary_field: 'event_id+source_computer',
+      primary_field: 'logon_id+source_computer',
       supporting_keys: [f.rule_id],
       supporting_fields: ['rule_id', 'event_id'],
       time_delta_seconds: null,
@@ -443,8 +434,8 @@ function correlateLogonSession(
         strategy: 'logon_session',
         primaryExplanation: {
           strategy: 'logon_session',
-          primary_key: `logon_${computer}`,
-          primary_field: 'event_id+source_computer',
+          primary_key: key,
+          primary_field: 'logon_id+source_computer',
           supporting_keys: group.map((f) => f.rule_id),
           supporting_fields: ['rule_id', 'event_id'],
           time_delta_seconds: null,
@@ -544,14 +535,8 @@ function correlateCrossSource(
 ): CorrelationResult[] {
   const groups = new Map<string, DetectionFinding[]>();
   for (const f of findings) {
-    let key = f.source_computer ?? 'unknown';
-    for (const mf of f.evidence?.matched_fields ?? []) {
-      const low = mf.toLowerCase();
-      if (low.includes('user') || low.includes('account')) {
-        key += `|${mf}`;
-        break;
-      }
-    }
+    const key = entityKeys.get(f)?.user;
+    if (!key) continue;
     const list = groups.get(key) ?? [];
     list.push(f);
     groups.set(key, list);
@@ -722,6 +707,34 @@ export function loadCorrelationRules(
   return rules;
 }
 
+// Match stages on one host, independent of file order or unrelated later records.
+function* chainGroups(rule: CorrelationRule, findings: DetectionFinding[]) {
+  const matches = sortByDetectedAt(findings.filter(f => evaluateFindingCondition(f, rule.condition)));
+  if (!['win-cor-0001', 'win-cor-0002', 'win-cor-0003'].includes(rule.id)) {
+    yield matches;
+    return;
+  }
+  const latest = new Map<string, DetectionFinding>();
+  for (const current of matches) {
+    const host = current.source_computer?.trim().toLowerCase();
+    if (!host || host === 'unknown' || host === '-' || !current.detected_at) continue;
+    let previous: DetectionFinding | undefined;
+    if (rule.id === 'win-cor-0002') {
+      const other = current.rule_id === 'win-sec-0008' ? 'win-sec-0005' : 'win-sec-0008';
+      previous = latest.get(host + ':' + other);
+      latest.set(host + ':' + current.rule_id, current);
+    } else {
+      if (current.mitre?.tactic === rule.required_tactics[0]) {
+        latest.set(host, current);
+        continue;
+      }
+      previous = latest.get(host);
+      if (previous && parseTs(previous.detected_at) >= parseTs(current.detected_at)) continue;
+    }
+    if (previous) yield [previous, current];
+  }
+}
+
 function correlateConfigurableRules(
   findings: DetectionFinding[],
   rules: CorrelationRule[],
@@ -730,73 +743,72 @@ function correlateConfigurableRules(
 
   for (const rule of rules) {
     if (!rule.is_active) continue;
-    const matching = sortByDetectedAt(
-      findings.filter((f) => evaluateFindingCondition(f, rule.condition)),
-    );
-    if (matching.length < rule.min_findings) continue;
+    for (const matching of chainGroups(rule, findings)) {
+      if (matching.length < rule.min_findings) continue;
 
-    if (rule.max_time_window_minutes && matching.length >= 2) {
-      const deltaSec =
-        (parseTs(matching[matching.length - 1].detected_at) - parseTs(matching[0].detected_at)) /
-        1000;
-      if (deltaSec > rule.max_time_window_minutes * 60) continue;
-    }
+      if (rule.max_time_window_minutes && matching.length >= 2) {
+        const deltaSec =
+          (parseTs(matching[matching.length - 1].detected_at) - parseTs(matching[0].detected_at)) /
+          1000;
+        if (deltaSec > rule.max_time_window_minutes * 60) continue;
+      }
 
-    if (rule.required_tactics.length > 0) {
-      const foundTactics = new Set(
-        matching.map((f) => f.mitre?.tactic).filter((t): t is string => Boolean(t)),
-      );
-      if (!rule.required_tactics.every((t) => foundTactics.has(t))) continue;
-    }
+      if (rule.required_tactics.length > 0) {
+        const foundTactics = new Set(
+          matching.map((f) => f.mitre?.tactic).filter((t): t is string => Boolean(t)),
+        );
+        if (!rule.required_tactics.every((t) => foundTactics.has(t))) continue;
+      }
 
-    if (rule.required_techniques.length > 0) {
-      const foundTech = new Set(
-        matching.map((f) => f.mitre?.technique_id).filter((t): t is string => Boolean(t)),
-      );
-      if (!rule.required_techniques.some((t) => foundTech.has(t))) continue;
-    }
+      if (rule.required_techniques.length > 0) {
+        const foundTech = new Set(
+          matching.map((f) => f.mitre?.technique_id).filter((t): t is string => Boolean(t)),
+        );
+        if (!rule.required_techniques.some((t) => foundTech.has(t))) continue;
+      }
 
-    const members = assignRoles(matching, 'configurable_rule_based', (f) => ({
-      strategy: 'configurable_rule_based',
-      primary_key: rule.id,
-      primary_field: 'correlation_rule_id',
-      supporting_keys: [f.rule_id],
-      supporting_fields: ['rule_id'],
-      time_delta_seconds: null,
-      mitre_tactic_progression: null,
-      rule_ids: [f.rule_id],
-      evidence_record_ids: f.evidence?.record_ids ?? [],
-      evidence_source_files: f.evidence ? [f.evidence.source_file] : [],
-      evidence_source_sha256s: f.evidence ? [f.evidence.source_sha256] : [],
-    }));
-
-    results.push(
-      buildCorrelationResult({
-        members,
-        correlationType: 'tactical',
+      const members = assignRoles(matching, 'configurable_rule_based', (f) => ({
         strategy: 'configurable_rule_based',
-        triggeredByRuleId: rule.id,
-        overrideSeverity: rule.severity,
-        overrideConfidence: rule.confidence as CorrelationConfidence,
-        primaryExplanation: {
+        primary_key: rule.id,
+        primary_field: 'correlation_rule_id',
+        supporting_keys: [f.rule_id],
+        supporting_fields: ['rule_id'],
+        time_delta_seconds: null,
+        mitre_tactic_progression: null,
+        rule_ids: [f.rule_id],
+        evidence_record_ids: f.evidence?.record_ids ?? [],
+        evidence_source_files: f.evidence ? [f.evidence.source_file] : [],
+        evidence_source_sha256s: f.evidence ? [f.evidence.source_sha256] : [],
+      }));
+
+      results.push(
+        buildCorrelationResult({
+          members,
+          correlationType: 'tactical',
           strategy: 'configurable_rule_based',
-          primary_key: rule.id,
-          primary_field: 'correlation_rule_id',
-          supporting_keys: matching.map((f) => f.rule_id),
-          supporting_fields: ['rule_id'],
-          time_delta_seconds: null,
-          mitre_tactic_progression: rule.required_tactics.length ? rule.required_tactics : null,
-          rule_ids: matching.map((f) => f.rule_id),
-          evidence_record_ids: matching.flatMap((f) => f.evidence?.record_ids ?? []),
-          evidence_source_files: matching
-            .map((f) => f.evidence?.source_file)
-            .filter((x): x is string => Boolean(x)),
-          evidence_source_sha256s: matching
-            .map((f) => f.evidence?.source_sha256)
-            .filter((x): x is string => Boolean(x)),
-        },
-      }),
-    );
+          triggeredByRuleId: rule.id,
+          overrideSeverity: rule.severity,
+          overrideConfidence: rule.confidence as CorrelationConfidence,
+          primaryExplanation: {
+            strategy: 'configurable_rule_based',
+            primary_key: rule.id,
+            primary_field: 'correlation_rule_id',
+            supporting_keys: matching.map((f) => f.rule_id),
+            supporting_fields: ['rule_id'],
+            time_delta_seconds: null,
+            mitre_tactic_progression: rule.required_tactics.length ? rule.required_tactics : null,
+            rule_ids: matching.map((f) => f.rule_id),
+            evidence_record_ids: matching.flatMap((f) => f.evidence?.record_ids ?? []),
+            evidence_source_files: matching
+              .map((f) => f.evidence?.source_file)
+              .filter((x): x is string => Boolean(x)),
+            evidence_source_sha256s: matching
+              .map((f) => f.evidence?.source_sha256)
+              .filter((x): x is string => Boolean(x)),
+          },
+        }),
+      );
+    }
   }
   return results;
 }
@@ -805,6 +817,7 @@ export function runCorrelationPipeline(
   findings: DetectionFinding[],
   correlationRules: CorrelationRule[],
 ): CorrelationResult[] {
+  findings = [...new Map(findings.filter(f => f.detected_at && !f.warnings?.includes('Missing event time')).map(f => [f.id, f])).values()];
   const allResults: CorrelationResult[] = [
     ...correlateSharedUser(findings, 300),
     ...correlateSharedHost(findings, 300),

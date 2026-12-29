@@ -470,6 +470,8 @@ class DetectionFinding:
     status: DetectionStatus = field(default_factory=lambda: DetectionStatus.ACTIVE)
     validation_errors: List[str] = field(default_factory=list)
     warnings: List[str] = field(default_factory=list)
+    # Transient identity keys, excluded from to_dict and exported evidence.
+    entity_keys: Dict[str, str] = field(default_factory=dict, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not self.id:

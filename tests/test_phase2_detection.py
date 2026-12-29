@@ -804,12 +804,12 @@ class TestEvaluateRule:
         assert len(ids) == 2
         assert ids[0] != ids[1], "Same record_id in different files must produce different finding IDs"
 
-    def test_duplicate_events_produce_separate_findings(self):
+    def test_duplicate_events_produce_one_finding(self):
         rule = _make_rule()
         event = _make_event(event_id="4625", record_id="99")
         result = evaluate_rule(rule, [event, event])  # Exact duplicate
-        # Both events are distinct list entries; engine processes both
-        assert len(result.findings) == 2
+        assert len(result.findings) == 1
+        assert result.findings[0].evidence.record_ids == ["99"]
 
 
 class TestTimestampParsing:

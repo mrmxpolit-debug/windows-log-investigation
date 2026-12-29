@@ -894,7 +894,6 @@ export default function App() {
             <div className="lg:col-span-6 space-y-2">
               {investigation.timeline.map((item, idx) => {
                 const ev = item.event;
-                const val = investigation.validation[idx];
                 return (
                   <button
                     key={`${ev.record_id}-${idx}`}
@@ -914,11 +913,7 @@ export default function App() {
                         <span className="text-xs font-mono text-slate-300">
                           Record #{ev.record_id ?? '?'}
                         </span>
-                        {val?.valid ? (
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                        ) : (
-                          <XCircle className="w-3.5 h-3.5 text-rose-400" />
-                        )}
+                        <CheckCircle2 aria-label="Validated" className="w-3.5 h-3.5 text-emerald-400" />
                       </div>
                       {item.findingsCount > 0 && item.highestSeverity && (
                         <span

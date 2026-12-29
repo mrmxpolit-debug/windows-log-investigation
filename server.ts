@@ -24,8 +24,8 @@ import {
 import { loadInvestigationFixtures } from './server/fixtures.ts';
 import type { CorrelationResult, DetectionFinding, NormalizedEvent } from './server/types.ts';
 
-const PORT = 3000;
-const HOST = '0.0.0.0';
+const PORT = Number(process.env.PORT ?? 3000);
+const HOST = process.env.HOST ?? '0.0.0.0';
 
 function buildInvestigationResponse(params: {
   sourceFile: string;
@@ -34,23 +34,25 @@ function buildInvestigationResponse(params: {
   malformedLines?: number;
   lineErrors?: string[];
 }) {
-  const { sourceFile, sourceSha256, events, malformedLines = 0, lineErrors = [] } = params;
+  const { sourceFile, sourceSha256, events: input, malformedLines = 0, lineErrors = [] } = params;
 
   const detectionRules = loadDetectionRules();
   const correlationRules = loadCorrelationRules();
 
-  const validationResults = events.map((ev, idx) => {
+  const validationResults = input.map((ev, idx) => {
     const res = validateNormalizedEvent(ev);
     return {
       index: idx,
-      record_id: ev.record_id,
-      event_id: ev.event_id,
+      record_id: ev?.record_id ?? null,
+      event_id: ev?.event_id ?? null,
       valid: res.valid,
       errors: res.errors,
     };
   });
 
-  const validCount = validationResults.filter((v) => v.valid).length;
+  // Keep per-input diagnostics, but only publish and analyze validated events.
+  const events = input.filter((_, i) => validationResults[i].valid);
+  const validCount = events.length;
   const detectionRun = runDetectionEngine(events, detectionRules);
   const correlations = runCorrelationPipeline(detectionRun.findings, correlationRules);
 
@@ -63,14 +65,16 @@ function buildInvestigationResponse(params: {
     .map((ev) => {
       const matchedFindings = detectionRun.findings.filter((f) =>
         f.event_references.some(
-          (er) => er.record_id === ev.record_id && er.source_sha256 === ev.source_sha256,
+          (er) => er.record_id === ev.record_id && er.source_file === ev.source_file && er.source_sha256 === ev.source_sha256,
         ),
       );
       return {
         event: ev,
         findingsCount: matchedFindings.length,
         highestSeverity:
-          matchedFindings.length > 0 ? matchedFindings[0].severity : null,
+          ['critical', 'high', 'medium', 'low', 'informational'].find(
+            severity => matchedFindings.some(f => f.severity === severity),
+          ) ?? null,
         matchedRuleIds: matchedFindings.map((f) => f.rule_id),
       };
     });
@@ -82,9 +86,9 @@ function buildInvestigationResponse(params: {
       processed_at: new Date().toISOString(),
     },
     summary: {
-      events_read: events.length + malformedLines,
+      events_read: input.length + malformedLines,
       events_valid: validCount,
-      events_malformed: malformedLines + (events.length - validCount),
+      events_malformed: malformedLines + (input.length - validCount),
       rules_loaded: detectionRules.length,
       correlation_rules_loaded: correlationRules.length,
       total_findings: detectionRun.findings.length,
@@ -255,7 +259,8 @@ async function startServer() {
     }
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  const production = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
+  if (!production) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: 'spa',
@@ -263,16 +268,19 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    if (fs.existsSync(distDir)) {
-      app.use(express.static(distDir));
-      app.get('*', (_req, res) => {
-        res.sendFile(path.join(distDir, 'index.html'));
-      });
+    if (!fs.existsSync(path.join(distDir, 'index.html'))) {
+      throw new Error('Dashboard build missing. Run npm run build before production startup.');
     }
+    app.use(express.static(distDir));
+    app.get('/{*splat}', (_req, res) => {
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
   }
 
-  app.listen(PORT, HOST, () => {
-    console.log(`WLI & DFP server listening on http://${HOST}:${PORT}`);
+  const listener = app.listen(PORT, HOST, () => {
+    const address = listener.address();
+    const port = typeof address === 'object' && address ? address.port : PORT;
+    console.log(`WLI & DFP server listening on http://${HOST}:${port}`);
   });
 }
 

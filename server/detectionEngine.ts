@@ -1,3 +1,4 @@
+import { serializeDeterministic, validateNormalizedEvent } from './normalizer.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -192,38 +193,41 @@ function parseEventTimestamp(event: NormalizedEvent): Date | null {
   return null;
 }
 
-function extractGroupKey(event: NormalizedEvent, groupBy: string[]): string {
-  return groupBy
-    .map((f) => String(resolveFieldValue(event as unknown as Record<string, unknown>, f) ?? ''))
-    .join('\u0000');
-}
-
-function checkThresholdAgainstEvents(
-  candidateEvent: NormalizedEvent,
-  allMatchedEvents: NormalizedEvent[],
-  threshold: ThresholdConfig,
-): boolean {
-  const candidateKey = extractGroupKey(candidateEvent, threshold.group_by);
-  const sameGroup: Array<{ ts: Date; event: NormalizedEvent }> = [];
-
-  for (const ev of allMatchedEvents) {
-    if (extractGroupKey(ev, threshold.group_by) !== candidateKey) continue;
-    const ts = parseEventTimestamp(ev);
-    if (!ts) continue;
-    sameGroup.push({ ts, event: ev });
+// Ordered by event time, independent of input order. A success closes its failure streak.
+function thresholdMatches(rule: DetectionRule, events: NormalizedEvent[]): Set<NormalizedEvent> {
+  const th = rule.threshold!;
+  const groups = new Map<string, { event: NormalizedEvent; time: number }[]>();
+  for (const event of events) {
+    const time = event.timestamp_utc ? Date.parse(event.timestamp_utc) : NaN;
+    const keys = th.group_by.map(field =>
+      String(resolveFieldValue(event as unknown as Record<string, unknown>, field) ?? '').trim());
+    if (!Number.isFinite(time) || keys.some(k => !k || k === '-')) continue;
+    if (rule.id === 'win-sec-0001' || rule.id === 'win-sec-0002') {
+      keys.push(String(event.event_data.TargetDomainName || '<unspecified>'));
+      keys.forEach((value, i) => { keys[i] = value.toLowerCase(); });
+    }
+    const key = JSON.stringify(keys);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key)!.push({ event, time });
   }
-
-  if (sameGroup.length === 0) return false;
-
-  const latestMs = Math.max(...sameGroup.map((item) => item.ts.getTime()));
-  const windowMs = threshold.time_window_minutes * 60 * 1000;
-  const windowStartMs = latestMs - windowMs;
-
-  const count = sameGroup.filter(
-    ({ ts }) => ts.getTime() >= windowStartMs && ts.getTime() <= latestMs,
-  ).length;
-
-  return count >= threshold.count;
+  const hits = new Set<NormalizedEvent>();
+  for (const group of groups.values()) {
+    group.sort((a,b) => a.time - b.time || (a.event.event_id ?? '').localeCompare(b.event.event_id ?? ''));
+    let left = 0;
+    for (let i = 0; i < group.length; i++) {
+      const { event, time } = group[i];
+      while (left < i && time - group[left].time > th.time_window_minutes * 60000) left++;
+      if (rule.id === 'win-sec-0002') {
+        if (event.event_id !== '4624') continue;
+        if (i - left >= th.count - 1) hits.add(event);
+        left = i + 1;
+      } else if (i - left + 1 >= th.count) {
+        if (rule.id === 'win-sec-0001') hits.add(event);
+        else for (let j = left; j <= i; j++) hits.add(group[j].event);
+      }
+    }
+  }
+  return hits;
 }
 
 function makeFindingId(
@@ -236,6 +240,11 @@ function makeFindingId(
   const digest = crypto.createHash('sha256').update(raw).digest('hex').slice(0, 16);
   return `finding.${ruleId}.${digest}`;
 }
+
+// Correlation context stays in memory; keep the exported finding contract unchanged.
+export const entityKeys = new WeakMap<DetectionFinding, {
+  user: string | null; process: string | null; session: string | null;
+}>();
 
 function buildFinding(
   rule: DetectionRule,
@@ -251,8 +260,8 @@ function buildFinding(
   const detectedAt = eventTs.toISOString();
   const nowIso = new Date().toISOString();
 
-  return {
-    id: makeFindingId(rule.id, sourceFile, sourceSha256, recordId),
+  const finding: DetectionFinding = {
+    id: makeFindingId(rule.id, sourceFile, sourceSha256, event.record_id || serializeDeterministic(event)),
     rule_id: rule.id,
     title: rule.title,
     description: rule.description,
@@ -284,8 +293,19 @@ function buildFinding(
     ],
     status: 'active',
     validation_errors: [],
-    warnings: [],
+    warnings: event.timestamp_utc ? [] : ['Missing event time'],
   };
+  const data = event.event_data;
+  const host = computer?.trim().toLowerCase();
+  const session = data.TargetLogonId || data.SubjectLogonId;
+  const user = event.user_sid && event.user_sid !== 'S-1-0-0'
+    ? event.user_sid : event.user_name && event.user_name !== '-'
+    ? JSON.stringify([event.domain, event.user_name]).toLowerCase() : null;
+  const scoped = (value: unknown) => host && host !== '-' && host !== 'unknown' &&
+    typeof value === 'string' && !['', '-', '0', '0x0'].includes(value.trim().toLowerCase())
+    ? JSON.stringify([host, value.trim().toLowerCase()]) : null;
+  entityKeys.set(finding, { user: scoped(user), process: scoped(event.process_id), session: scoped(session) });
+  return finding;
 }
 
 export function evaluateRule(
@@ -314,7 +334,15 @@ export function evaluateRule(
 
   const matchedEvents: Array<{ event: NormalizedEvent; matchedFields: string[] }> = [];
 
+  const seen = new Set<string>();
   for (const event of events) {
+    if (!validateNormalizedEvent(event).valid) {
+      errors.push('Invalid normalized event');
+      continue;
+    }
+    const identity = JSON.stringify([event.source_file, event.source_sha256, event.record_id || serializeDeterministic(event)]);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
     eventsEvaluated += 1;
     try {
       const { matched, matchedFields } = evaluateConditionNode(
@@ -332,10 +360,10 @@ export function evaluateRule(
   }
 
   if (rule.threshold) {
-    const allMatched = matchedEvents.map((m) => m.event);
+    const hits = thresholdMatches(rule, matchedEvents.map((m) => m.event));
     for (const { event, matchedFields } of matchedEvents) {
       try {
-        if (checkThresholdAgainstEvents(event, allMatched, rule.threshold)) {
+        if (hits.has(event)) {
           findings.push(buildFinding(rule, event, matchedFields));
         }
       } catch (err) {
@@ -488,7 +516,7 @@ export function runDetectionEngine(
 } {
   const tStart = performance.now();
   const results = rules.map((rule) => evaluateRule(rule, events));
-  const findings = results.flatMap((r) => r.findings);
+  const findings = [...new Map(results.flatMap(r => r.findings).map(f => [f.id, f])).values()];
 
   const severitySummary: Record<string, number> = {};
   for (const f of findings) {

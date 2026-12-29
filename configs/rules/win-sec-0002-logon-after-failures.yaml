@@ -4,11 +4,8 @@ description: >
   Detects a successful logon (Event ID 4624) for an account that previously
   generated three or more failed logons (Event ID 4625) within 15 minutes.
   This pattern is indicative of a successful brute-force attempt.
-  The rule matches both 4624 and 4625 events and uses a threshold of 4 events
-  within 15 minutes grouped by TargetUserName and computer. A finding is
-  generated when the 4th event in the group occurs; this corresponds to a
-  successful logon following three or more failures, or four failures, all
-  within the time window.
+  Only a success after at least three distinct earlier failures triggers a
+  finding. A success closes the failure streak for that account and computer.
 rule_class: brute_force
 severity: critical
 confidence: possible

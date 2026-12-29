@@ -20,6 +20,7 @@ secrets/
 credentials/
 
 # Build and packaging
+node_modules/
 build/
 dist/
 *.egg-info/

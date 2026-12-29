@@ -4,10 +4,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx server.ts",
+    "dev": "node --import tsx server.ts",
     "build": "vite build",
     "lint": "tsc --noEmit",
-    "start": "tsx server.ts"
+    "start": "node --import tsx server.ts --production",
+    "test": "npm run build && node --import tsx --test tests/phase32.test.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.3.5",

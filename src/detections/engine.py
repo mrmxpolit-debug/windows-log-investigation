@@ -23,6 +23,9 @@ Key design principles:
 from __future__ import annotations
 
 import hashlib
+from functools import lru_cache
+from jsonschema import Draft202012Validator, FormatChecker
+from src.normalization.normalizer import load_schema
 import json
 import logging
 import time
@@ -289,50 +292,15 @@ def _check_threshold_against_events(
     all_matched_events: List[Dict[str, Any]],
     threshold: ThresholdConfig,
 ) -> bool:
-    """Return True if the threshold is met when *candidate_event* is included.
-
-    Uses event ``timestamp_utc`` values, not wall-clock time.  The window
-    is computed relative to the LATEST timestamp in the same group, looking
-    backward ``time_window_minutes``.  This correctly handles both forward
-    and backward event orderings.
-
-    Args:
-        candidate_event: The event being evaluated.
-        all_matched_events: All events that have already matched the same
-            rule conditions (including the candidate itself).
-        threshold: The threshold configuration.
-
-    Returns:
-        ``True`` when the number of events in the group within the window
-        is >= threshold.count.
-    """
-    candidate_key = _extract_group_key(candidate_event, threshold.group_by)
-
-    # Collect all events in the same group
-    same_group_events = []
-    for ev in all_matched_events:
-        ev_key = _extract_group_key(ev, threshold.group_by)
-        if ev_key != candidate_key:
-            continue
-        ev_ts = _parse_event_timestamp(ev)
-        if ev_ts is None:
-            continue
-        same_group_events.append((ev_ts, ev))
-
-    if not same_group_events:
+    """Check the trailing event-time window at the candidate, never a future event."""
+    end = _parse_event_timestamp(candidate_event)
+    if end is None:
         return False
-
-    # Anchor the window at the LATEST timestamp in the group
-    latest_ts = max(ts for ts, _ in same_group_events)
-    window = timedelta(minutes=threshold.time_window_minutes)
-    window_start = latest_ts - window
-
-    # Count events within [window_start, latest_ts]
-    count = sum(
-        1 for ts, _ in same_group_events
-        if window_start <= ts <= latest_ts
-    )
-
+    start = end - timedelta(minutes=threshold.time_window_minutes)
+    key = _extract_group_key(candidate_event, threshold.group_by)
+    count = sum(1 for ev in all_matched_events
+                if _extract_group_key(ev, threshold.group_by) == key
+                and (ts := _parse_event_timestamp(ev)) is not None and start <= ts <= end)
     return count >= threshold.count
 
 
@@ -363,6 +331,63 @@ def _make_finding_id(
 # ---------------------------------------------------------------------------
 
 
+@lru_cache(maxsize=1)
+def _validator():
+    return Draft202012Validator(load_schema(), format_checker=FormatChecker())
+
+
+def event_errors(event):
+    if not isinstance(event, dict):
+        return ["Expected a normalized event object"]
+    errors = [f"{e.json_path}: {e.message}" for e in _validator().iter_errors(event)]
+    # jsonschema only checks date-time when its optional format extra is installed.
+    raw = event.get("timestamp_utc")
+    if not errors and raw is not None:
+        try:
+            parsed = datetime.fromisoformat(raw.upper().replace("Z", "+00:00"))
+            if parsed.tzinfo is None or "T" not in raw.upper():
+                raise ValueError
+        except ValueError:
+            errors.append("Invalid timestamp_utc")
+    if not errors and not event["source_file"].strip():
+        errors.append("Blank source_file")
+    return errors
+
+
+def _threshold_hits(rule, matches):
+    """Use one sorted event-time window per group, inclusive of the time limit."""
+    th = rule.threshold
+    groups = {}
+    for event, _ in matches:
+        ts = _parse_event_timestamp(event) if event.get("timestamp_utc") else None
+        key = tuple(k.strip() for k in _extract_group_key(event, th.group_by))
+        if rule.id in {"win-sec-0001", "win-sec-0002"}:
+            domain = event["event_data"].get("TargetDomainName") or ""
+            key = tuple(part.lower() for part in key) + (str(domain).lower() or "<unspecified>",)
+        if ts and all(k and k != "-" for k in key):
+            groups.setdefault(key, []).append((ts, event))
+    hits = set()
+    window = timedelta(minutes=th.time_window_minutes)
+    for group in groups.values():
+        group.sort(key=lambda pair: (pair[0], pair[1]["event_id"] or ""))
+        left = 0
+        for i, (ts, event) in enumerate(group):
+            while left < i and ts - group[left][0] > window:
+                left += 1
+            if rule.id == "win-sec-0002":
+                if event["event_id"] != "4624":
+                    continue
+                if i - left >= th.count - 1:
+                    hits.add(id(event))
+                left = i + 1
+            elif i - left + 1 >= th.count:
+                if rule.id == "win-sec-0001":
+                    hits.add(id(event))
+                else:
+                    hits.update(id(ev) for _, ev in group[left:i+1])
+    return hits
+
+
 def evaluate_rule(
     rule: DetectionRule,
     events: List[Dict[str, Any]],
@@ -373,7 +398,7 @@ def evaluate_rule(
     Args:
         rule: The rule to evaluate.
         events: Normalized event dicts as produced by Phase 1.
-        existing_findings: Ignored (kept for API compatibility).  Phase 2
+        existing_findings: Previously emitted findings to suppress. Phase 2
             threshold logic works over the event stream, not findings.
 
     Returns:
@@ -402,8 +427,18 @@ def evaluate_rule(
     # Pass 1: collect all events that match the rule conditions
     matched_events: List[Tuple[Dict[str, Any], List[str]]] = []
 
+    seen = set()
     for event in events:
         events_evaluated += 1
+        issues = event_errors(event)
+        if issues:
+            errors.extend(issues)
+            continue
+        identity = _make_finding_id(rule.id, event["source_file"], event["source_sha256"],
+                                    _record_key(event))
+        if identity in seen:
+            continue
+        seen.add(identity)
         try:
             matched, matched_fields = _evaluate_condition_node(
                 event, rule.conditions
@@ -424,12 +459,10 @@ def evaluate_rule(
 
     # Pass 2: apply threshold (if configured) using event timestamps
     if rule.threshold is not None:
-        all_matched_event_dicts = [ev for ev, _ in matched_events]
+        hits = _threshold_hits(rule, matched_events)
         for event, matched_fields in matched_events:
             try:
-                if _check_threshold_against_events(
-                    event, all_matched_event_dicts, rule.threshold
-                ):
+                if id(event) in hits:
                     finding = _build_finding(rule, event, matched_fields)
                     findings.append(finding)
             except Exception as exc:  # noqa: BLE001
@@ -449,6 +482,9 @@ def evaluate_rule(
                     f"{event.get('record_id', 'unknown')}: {exc}"
                 )
 
+    if existing_findings:
+        emitted = {f.id for f in existing_findings}
+        findings = [f for f in findings if f.id not in emitted]
     t_end = time.monotonic()
 
     return DetectionExecutionResult(
@@ -462,6 +498,26 @@ def evaluate_rule(
         execution_time_seconds=t_end - t_start,
         finished_at=datetime.now(timezone.utc),
     )
+
+
+def _record_key(event):
+    # The normalized schema allows absent record IDs. Keep distinct events distinct.
+    return event.get("record_id") or json.dumps(event, sort_keys=True, separators=(",", ":"))
+
+
+def _entity_keys(event):
+    host = (event["computer"] or "").strip().lower()
+    if host in {"", "-", "unknown"}:
+        return {}
+    data = event["event_data"]
+    user = event["user_sid"]
+    if not user or user == "S-1-0-0":
+        name = event["user_name"]
+        user = json.dumps([event["domain"], name]) if name and name != "-" else None
+    values = {"user": user, "process": event["process_id"],
+              "session": data.get("TargetLogonId") or data.get("SubjectLogonId")}
+    return {k: json.dumps([host, v.strip().lower()]) for k, v in values.items()
+            if isinstance(v, str) and v.strip().lower() not in {"", "-", "0", "0x0"}}
 
 
 def _build_finding(
@@ -490,7 +546,7 @@ def _build_finding(
         detection_timestamp=datetime.now(timezone.utc),
     )
 
-    finding_id = _make_finding_id(rule.id, source_file, source_sha256, record_id)
+    finding_id = _make_finding_id(rule.id, source_file, source_sha256, _record_key(event))
 
     return DetectionFinding(
         id=finding_id,
@@ -516,6 +572,8 @@ def _build_finding(
             )
         ],
         status=DetectionStatus.ACTIVE,
+        entity_keys=_entity_keys(event),
+        warnings=[] if event["timestamp_utc"] else ["Missing event time"],
     )
 
 

@@ -379,7 +379,7 @@ export function normalizeEventXml(
       !hasEventsRoot && eventMatches && eventMatches.length > 1
         ? `<Events>${trimmed.replace(/<\?xml[^?]*\?>/g, '')}</Events>`
         : trimmed;
-    parsed = xmlParser.parse(toParse) as OrderedNode[];
+    parsed = xmlParser.parse(toParse, true) as OrderedNode[];
   } catch (err) {
     throw new NormalizationError(`Invalid event XML: ${(err as Error).message}`);
   }
@@ -409,6 +409,9 @@ export function validateNormalizedEvent(event: NormalizedEvent): {
 } {
   const validate = getValidator();
   const valid = Boolean(validate(event));
+  if (valid && !event.source_file.trim()) {
+    return { valid: false, errors: ['source_file: blank provenance'] };
+  }
   if (valid) {
     return { valid: true, errors: [] };
   }

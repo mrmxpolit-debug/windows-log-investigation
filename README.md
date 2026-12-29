@@ -1,6 +1,30 @@
 # Windows Log Investigation & Digital Forensics Platform (WLI & DFP)
 
-A Python-based platform for ingesting, normalizing, analyzing, and investigating Windows Event Log data. The project aims to provide a reproducible and evidence-preserving workflow for digital forensics and security event investigation.
+A platform with Python analysis tools and a separate React and TypeScript dashboard for ingesting, normalizing, analyzing, and investigating Windows Event Log data. The project aims to provide a reproducible and evidence-preserving workflow for digital forensics and security event investigation.
+
+## Phase 3.2 verification
+
+Run from the repository root. The dashboard uses the TypeScript engine. Both implementations load the shared YAML rules and run the cases in `tests/fixtures/phase32.json`.
+
+```sh
+bun install --frozen-lockfile
+npm run lint
+npm test
+npm start
+```
+
+The Node tests build the dashboard and start a temporary production server on loopback. For a standalone production run, use `npm run build` before `npm start`. Use `npm run dev` for Vite development. The default listener is `0.0.0.0:3000`. Set `HOST=127.0.0.1` for local-only use and `PORT` to change the port.
+
+In a Python 3.12 virtual environment, run the following commands.
+
+```sh
+python -m pip install -r requirements.txt
+python -m pytest -q -rs
+```
+
+The evidence-presence test requires local copies of `evidence/Security.evtx` and `evidence/PowerShell-Operational.evtx`. Keep the originals outside Git. Windows-only tests need Windows. Live collection requires pywin32 and appropriate channel permissions.
+
+Duplicate input rows remain visible in the validated event count. Rules count a source record once. For the login rules, the window includes its lower time boundary. A success closes the failure streak. Only earlier failures qualify. The three built-in chains require a shared host. Account creation and scheduled-task creation can appear in either order.
 
 ## Project Overview
 

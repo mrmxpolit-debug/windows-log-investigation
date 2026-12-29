@@ -20,7 +20,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Any, Optional
@@ -211,26 +211,9 @@ def correlate_shared_user(findings: list[DetectionFinding],
     user_groups = defaultdict(list)
 
     for finding in findings:
-        # Try evidence first (most reliable)
-        user_sid = None
-        user_name = None
-        domain = None
-
-        if finding.evidence:
-            # Extract from matched_fields or we need original event
-            # For now, use finding fields
-            pass
-
-        # Use finding-level fields
-        if finding.source_computer:
-            # We don't have user_sid directly on finding
-            # Use rule_id patterns or MITRE
-            pass
-
-        # Strategy: group by rule_id + source_computer as proxy for now
-        # In production, we'd extract from event_data via evidence.record_ids
-        key = (finding.rule_id, finding.source_computer or "unknown")
-        user_groups[key].append(finding)
+        key = finding.entity_keys.get("user")
+        if key:
+            user_groups[key].append(finding)
 
     results = []
     for key, group in user_groups.items():
@@ -253,8 +236,8 @@ def correlate_shared_user(findings: list[DetectionFinding],
         for idx, finding in enumerate(group):
             expl = CorrelationExplanation(
                 strategy=CorrelationStrategy.SHARED_USER,
-                primary_key=f"{finding.rule_id}@{finding.source_computer}",
-                primary_field="rule_id+source_computer",
+                primary_key=key,
+                primary_field="user_identity+source_computer",
                 supporting_keys=(finding.rule_id,),
                 supporting_fields=("rule_id", "source_computer"),
                 rule_ids=(finding.rule_id,),
@@ -267,8 +250,8 @@ def correlate_shared_user(findings: list[DetectionFinding],
 
         primary_expl = CorrelationExplanation(
             strategy=CorrelationStrategy.SHARED_USER,
-            primary_key=f"user_correlation_{key[0]}",
-            primary_field="rule_id+source_computer",
+            primary_key=key,
+            primary_field="user_identity+source_computer",
             supporting_keys=tuple(f.rule_id for f in group),
             supporting_fields=("rule_id", "source_computer"),
             rule_ids=tuple(f.rule_id for f in group),
@@ -300,7 +283,9 @@ def correlate_shared_host(findings: list[DetectionFinding],
     host_groups = defaultdict(list)
 
     for finding in findings:
-        host = finding.source_computer or "unknown"
+        host = (finding.source_computer or "").strip().lower()
+        if host in {"", "-", "unknown"}:
+            continue
         host_groups[host].append(finding)
 
     results = []
@@ -363,24 +348,14 @@ def correlate_shared_host(findings: list[DetectionFinding],
 def correlate_process(findings: list[DetectionFinding],
                       max_time_delta_seconds: Optional[float] = None) -> list[CorrelationResult]:
     """
-    Correlate findings by process lineage (process_path, process_id, parent_process_id).
+    Group findings by process ID on one host.
     """
-    # Group by process_path
     process_groups = defaultdict(list)
 
     for finding in findings:
-        # Try to get process_path from evidence or MITRE
-        process_path = None
-        if finding.evidence and finding.evidence.matched_fields:
-            for field in finding.evidence.matched_fields:
-                if "process" in field.lower() or "command" in field.lower():
-                    process_path = field
-                    break
-
-        if not process_path:
-            process_path = finding.rule_id  # Fallback
-
-        process_groups[process_path].append(finding)
+        key = finding.entity_keys.get("process")
+        if key:
+            process_groups[key].append(finding)
 
     results = []
     for proc_path, group in process_groups.items():
@@ -401,7 +376,7 @@ def correlate_process(findings: list[DetectionFinding],
             expl = CorrelationExplanation(
                 strategy=CorrelationStrategy.PROCESS,
                 primary_key=proc_path,
-                primary_field="process_path",
+                primary_field="process_id+source_computer",
                 supporting_keys=(finding.rule_id,),
                 supporting_fields=("rule_id",),
                 rule_ids=(finding.rule_id,),
@@ -415,7 +390,7 @@ def correlate_process(findings: list[DetectionFinding],
         primary_expl = CorrelationExplanation(
             strategy=CorrelationStrategy.PROCESS,
             primary_key=proc_path,
-            primary_field="process_path",
+            primary_field="process_id+source_computer",
             supporting_keys=tuple(f.rule_id for f in group),
             supporting_fields=("rule_id",),
             rule_ids=tuple(f.rule_id for f in group),
@@ -443,17 +418,13 @@ def correlate_logon_session(findings: list[DetectionFinding],
                             max_time_delta_seconds: Optional[float] = None) -> list[CorrelationResult]:
     """
     Correlate findings by logon session (Event ID 4624 TargetLogonId).
-    Requires access to original event data — uses evidence.record_ids to trace.
+    Use the source host and target or subject logon ID.
     """
-    # Group by event_id 4624 presence
     logon_groups = defaultdict(list)
 
     for finding in findings:
-        # Check if finding relates to logon (4624)
-        event_ids = finding.evidence.event_ids if finding.evidence else []
-        if "4624" in event_ids or finding.rule_id in ("win-sec-0001", "win-sec-0002"):
-            # Use user + host as session proxy
-            key = (finding.source_computer or "unknown", finding.rule_id)
+        key = finding.entity_keys.get("session")
+        if key:
             logon_groups[key].append(finding)
 
     results = []
@@ -474,8 +445,8 @@ def correlate_logon_session(findings: list[DetectionFinding],
         for idx, finding in enumerate(group):
             expl = CorrelationExplanation(
                 strategy=CorrelationStrategy.LOGON_SESSION,
-                primary_key=f"{key[0]}:{key[1]}",
-                primary_field="event_id+source_computer",
+                primary_key=key,
+                primary_field="logon_id+source_computer",
                 supporting_keys=(finding.rule_id,),
                 supporting_fields=("rule_id", "event_id"),
                 rule_ids=(finding.rule_id,),
@@ -488,8 +459,8 @@ def correlate_logon_session(findings: list[DetectionFinding],
 
         primary_expl = CorrelationExplanation(
             strategy=CorrelationStrategy.LOGON_SESSION,
-            primary_key=f"logon_{key[0]}",
-            primary_field="event_id+source_computer",
+            primary_key=key,
+            primary_field="logon_id+source_computer",
             supporting_keys=tuple(f.rule_id for f in group),
             supporting_fields=("rule_id", "event_id"),
             rule_ids=tuple(f.rule_id for f in group),
@@ -607,16 +578,9 @@ def correlate_cross_source(findings: list[DetectionFinding],
     entity_groups = defaultdict(list)
 
     for finding in findings:
-        # Entity key: user + host (from evidence or finding)
-        entity_key = f"{finding.source_computer or 'unknown'}"
-
-        if finding.evidence and finding.evidence.matched_fields:
-            for field in finding.evidence.matched_fields:
-                if "user" in field.lower() or "account" in field.lower():
-                    entity_key += f"|{field}"
-                    break
-
-        entity_groups[entity_key].append(finding)
+        key = finding.entity_keys.get("user")
+        if key:
+            entity_groups[key].append(finding)
 
     results = []
     for entity, group in entity_groups.items():
@@ -704,6 +668,32 @@ def _load_correlation_rules(rules_dir: str) -> list[CorrelationRule]:
     return rules
 
 
+def _chain_groups(rule, findings):
+    """Pair the nearest earlier stage on the same host. Persistence can occur in either order."""
+    matches = [f for f in findings if _evaluate_condition_node(f, rule.condition)]
+    if rule.id not in {"win-cor-0001", "win-cor-0002", "win-cor-0003"}:
+        yield matches
+        return
+    latest = {}
+    for current in sorted((f for f in matches if f.detected_at), key=lambda f: (f.detected_at, f.id)):
+        host = (current.source_computer or "").strip().lower()
+        if not host or host in {"unknown", "-"}:
+            continue
+        if rule.id == "win-cor-0002":
+            other = "win-sec-0005" if current.rule_id == "win-sec-0008" else "win-sec-0008"
+            previous = latest.get((host, other))
+            latest[host, current.rule_id] = current
+        else:
+            if current.mitre and current.mitre.tactic == rule.required_tactics[0]:
+                latest[host] = current
+                continue
+            previous = latest.get(host)
+            if previous and previous.detected_at >= current.detected_at:
+                continue
+        if previous:
+            yield [previous, current]
+
+
 def correlate_configurable_rule_based(findings: list[DetectionFinding],
                                        rules_dir: str = "configs/correlation_rules") -> list[CorrelationResult]:
     """
@@ -719,81 +709,78 @@ def correlate_configurable_rule_based(findings: list[DetectionFinding],
         if not rule.is_active:
             continue
 
-        # Filter findings matching rule condition
-        matching = [f for f in findings if _evaluate_condition_node(f, rule.condition)]
+        for matching in _chain_groups(rule, findings):
+            if len(matching) < rule.min_findings:
+                continue
 
-        if len(matching) < rule.min_findings:
-            continue
+            # Check time window if specified
+            if rule.max_time_window_minutes and len(matching) >= 2:
+                matching.sort(key=lambda f: f.detected_at or datetime.min.replace(tzinfo=timezone.utc))
+                first = matching[0].detected_at or datetime.min.replace(tzinfo=timezone.utc)
+                last = matching[-1].detected_at or datetime.min.replace(tzinfo=timezone.utc)
+                delta = (last - first).total_seconds()
+                if delta > rule.max_time_window_minutes * 60:
+                    continue
 
-        # Check time window if specified
-        if rule.max_time_window_minutes and len(matching) >= 2:
+            # Check required tactics/techniques
+            if rule.required_tactics:
+                found_tactics = set()
+                for f in matching:
+                    if f.mitre and f.mitre.tactic:
+                        found_tactics.add(f.mitre.tactic)
+                if not all(t in found_tactics for t in rule.required_tactics):
+                    continue
+
+            if rule.required_techniques:
+                found_techniques = set()
+                for f in matching:
+                    if f.mitre and f.mitre.technique_id:
+                        found_techniques.add(f.mitre.technique_id)
+                if not any(t in found_techniques for t in rule.required_techniques):
+                    continue
+
+            # Build correlation
             matching.sort(key=lambda f: f.detected_at or datetime.min.replace(tzinfo=timezone.utc))
-            first = matching[0].detected_at or datetime.min.replace(tzinfo=timezone.utc)
-            last = matching[-1].detected_at or datetime.min.replace(tzinfo=timezone.utc)
-            delta = (last - first).total_seconds()
-            if delta > rule.max_time_window_minutes * 60:
-                continue
 
-        # Check required tactics/techniques
-        if rule.required_tactics:
-            found_tactics = set()
-            for f in matching:
-                if f.mitre and f.mitre.tactic:
-                    found_tactics.add(f.mitre.tactic)
-            if not all(t in found_tactics for t in rule.required_tactics):
-                continue
+            members = []
+            for idx, finding in enumerate(matching):
+                expl = CorrelationExplanation(
+                    strategy=CorrelationStrategy.CONFIGURABLE_RULE_BASED,
+                    primary_key=rule.id,
+                    primary_field="correlation_rule_id",
+                    supporting_keys=(finding.rule_id,),
+                    supporting_fields=("rule_id",),
+                    rule_ids=(finding.rule_id,),
+                    evidence_record_ids=tuple(finding.evidence.record_ids) if finding.evidence else (),
+                    evidence_source_files=(finding.evidence.source_file,) if finding.evidence else (),
+                    evidence_source_sha256s=(finding.evidence.source_sha256,) if finding.evidence else (),
+                )
+                role = "initiator" if idx == 0 else ("terminal" if idx == len(matching) - 1 else "intermediate")
+                members.append(CorrelationMember(finding=finding, role=role, sequence_index=idx, explanation=expl))
 
-        if rule.required_techniques:
-            found_techniques = set()
-            for f in matching:
-                if f.mitre and f.mitre.technique_id:
-                    found_techniques.add(f.mitre.technique_id)
-            if not any(t in found_techniques for t in rule.required_techniques):
-                continue
-
-        # Build correlation
-        matching.sort(key=lambda f: f.detected_at or datetime.min.replace(tzinfo=timezone.utc))
-
-        members = []
-        for idx, finding in enumerate(matching):
-            expl = CorrelationExplanation(
+            primary_expl = CorrelationExplanation(
                 strategy=CorrelationStrategy.CONFIGURABLE_RULE_BASED,
                 primary_key=rule.id,
                 primary_field="correlation_rule_id",
-                supporting_keys=(finding.rule_id,),
+                supporting_keys=tuple(f.rule_id for f in matching),
                 supporting_fields=("rule_id",),
-                rule_ids=(finding.rule_id,),
-                evidence_record_ids=tuple(finding.evidence.record_ids) if finding.evidence else (),
-                evidence_source_files=(finding.evidence.source_file,) if finding.evidence else (),
-                evidence_source_sha256s=(finding.evidence.source_sha256,) if finding.evidence else (),
+                rule_ids=tuple(f.rule_id for f in matching),
+                evidence_record_ids=tuple(rid for f in matching if f.evidence for rid in f.evidence.record_ids),
+                evidence_source_files=tuple(f.evidence.source_file for f in matching if f.evidence),
+                evidence_source_sha256s=tuple(f.evidence.source_sha256 for f in matching if f.evidence),
             )
-            role = "initiator" if idx == 0 else ("terminal" if idx == len(matching) - 1 else "intermediate")
-            members.append(CorrelationMember(finding=finding, role=role, sequence_index=idx, explanation=expl))
 
-        primary_expl = CorrelationExplanation(
-            strategy=CorrelationStrategy.CONFIGURABLE_RULE_BASED,
-            primary_key=rule.id,
-            primary_field="correlation_rule_id",
-            supporting_keys=tuple(f.rule_id for f in matching),
-            supporting_fields=("rule_id",),
-            rule_ids=tuple(f.rule_id for f in matching),
-            evidence_record_ids=tuple(rid for f in matching if f.evidence for rid in f.evidence.record_ids),
-            evidence_source_files=tuple(f.evidence.source_file for f in matching if f.evidence),
-            evidence_source_sha256s=tuple(f.evidence.source_sha256 for f in matching if f.evidence),
-        )
-
-        result = _build_correlation_result(
-            members=members,
-            correlation_type=CorrelationType.TACTICAL,
-            strategy=CorrelationStrategy.CONFIGURABLE_RULE_BASED,
-            primary_explanation=primary_expl,
-            triggered_by_rule_id=rule.id,
-        )
-        # Override severity/confidence from rule
-        result = CorrelationResult(
-            **{**result.to_dict(), "severity": rule.severity.value, "confidence": rule.confidence.value}
-        )
-        results.append(result)
+            result = _build_correlation_result(
+                members=members,
+                correlation_type=CorrelationType.TACTICAL,
+                strategy=CorrelationStrategy.CONFIGURABLE_RULE_BASED,
+                primary_explanation=primary_expl,
+                triggered_by_rule_id=rule.id,
+            )
+            # Override severity/confidence from rule
+            result = replace(result, severity=rule.severity,
+                             confidence=CorrelationConfidence(rule.confidence.value))
+            results.append(result)
 
     return results
 
@@ -923,6 +910,8 @@ def run_correlation(findings: list[DetectionFinding],
     if config is None:
         config = CorrelationConfig()
 
+    findings = list({f.id: f for f in findings
+                     if f.detected_at and "Missing event time" not in f.warnings}.values())
     all_results = []
 
     # Strategy 1: Shared User

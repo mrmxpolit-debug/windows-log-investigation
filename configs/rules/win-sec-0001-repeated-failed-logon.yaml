@@ -5,7 +5,7 @@ description: >
   account on the same computer within a 10-minute window. A single failed
   logon is expected; repeated failures indicate a brute-force or password-
   spray attempt.
-  Limitation: This rule requires 4625 events with SubjectUserName populated.
+  Limitation: This rule requires 4625 events with TargetUserName populated.
   Network logon failures from anonymous sessions may appear without a
   username.
 rule_class: brute_force

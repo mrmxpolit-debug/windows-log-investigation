@@ -392,15 +392,14 @@ def run_live_detection(
 
     log.info("Total events collected: %d", len(all_events))
 
-    # Override source_mode to live for all events (they came from live channels)
-    for ev in all_events:
-        ev["_live_collection"] = True
-
+    # Keep channel metadata outside the closed normalized event schema.
     # Evaluate rules
     results: List[DetectionExecutionResult] = []
     for rule_id, rule in registry.items():
         try:
             result = evaluate_rule(rule, all_events)
+            for finding in result.findings:
+                finding.source_mode = SourceMode.LIVE_WINDOWS_EVENT
             results.append(result)
         except Exception as exc:
             log.error("Rule %s evaluation failed: %s", rule_id, exc)
