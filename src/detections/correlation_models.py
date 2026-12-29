@@ -241,7 +241,7 @@ class CorrelationResult:
     strategy: CorrelationStrategy
     members: tuple[CorrelationMember, ...]  # Ordered by sequence_index
     primary_explanation: CorrelationExplanation  # Primary reason for correlation
-    supporting_explanations: tuple[CorrelationExplanation, ...] = field(default_factory=tuple)
+    supporting_explanations: tuple[CorrelationExplanation, ...] = field(default_factory=tuple, kw_only=True)
     # Temporal bounds (event time, not processing time)
     first_seen: datetime                 # Min of member.finding.detected_at
     last_seen: datetime                  # Max of member.finding.detected_at

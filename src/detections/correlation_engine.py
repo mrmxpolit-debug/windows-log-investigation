@@ -36,7 +36,6 @@ from src.detections.models import (
     DetectionStatus,
     ConditionOperator,
     ThresholdConfig,
-    load_rules_from_directory,
 )
 from src.detections.correlation_models import (
     CorrelationStrategy,
