@@ -1,4 +1,5 @@
 import {useEffect,useState} from 'react';
+import {Clock,FileText,ShieldAlert,Layers,Download,RefreshCw} from 'lucide-react';
 import type {RequestApi} from './CaseStore';
 
 type Entry = {at:string;role:string;actor?:string;kind:string;text:string;findingId?:string;disposition?:string};
@@ -12,6 +13,7 @@ type Report = {statistics:Stats;limitations:string[];analysis:{findings:number;c
 
 export function ForensicWorkspace({api,role,id}:{api:RequestApi;role:string;id:string}){
   const [workspace,setWorkspace]=useState<Workspace|null>(null);
+  const [tab,setTab]=useState<'summary'|'timeline'|'findings'|'history'>('summary');
   const [report,setReport]=useState<Report|null>(null);
   const [text,setText]=useState('');
   const [kind,setKind]=useState('note');
@@ -56,7 +58,7 @@ export function ForensicWorkspace({api,role,id}:{api:RequestApi;role:string;id:s
   async function generate(download:boolean){
     const response=await api(path+'/report'+(download?'?format=text':''));
     if(!response.ok)throw Error((await response.json()).error||'Report unavailable');
-    if(!download){setReport(await response.json());return;}
+    if(!download){setReport(await response.json());setTab('summary');return;}
     const link=document.createElement('a');
     link.href=URL.createObjectURL(await response.blob());
     link.download=id+'.forensic-report.txt';link.click();
@@ -83,77 +85,94 @@ export function ForensicWorkspace({api,role,id}:{api:RequestApi;role:string;id:s
     const body=await response.json();if(!response.ok)throw Error(body.error||'Review not saved');
     setWorkspace(body);setReviewId('');setReason('');setReport(null);await loadFindings();
   }
-  const input='w-full rounded bg-slate-800 p-2 text-xs';
-  const button='rounded border border-slate-600 px-3 py-2 text-xs text-cyan-200 disabled:opacity-50';
-  return <section className="border border-slate-700 rounded-xl bg-slate-950 p-4 space-y-3">
-    <header className="flex gap-2 flex-wrap items-center">
-      <h3 className="font-semibold mr-auto">Forensic investigation workspace</h3>
-      <button className={button} disabled={busy} onClick={()=>run(refresh)}>Reload workspace</button>
-      <button className={button} disabled={busy} onClick={()=>run(()=>generate(false))}>Analyze evidence</button>
-      <button className={button} disabled={busy} onClick={()=>run(()=>generate(true))}>Download forensic report</button>
+  const input='wli-input w-full p-2.5 text-sm';
+  const button='wli-secondary';
+  const tabs=[{id:'summary',label:'Case summary',icon:FileText},{id:'timeline',label:'Timeline',icon:Clock},
+    {id:'findings',label:'Findings & review',icon:ShieldAlert},{id:'history',label:'Notes & custody',icon:Layers}] as const;
+  const fields={channel:'Event channel',eventId:'Event ID',host:'Computer / host',from:'Start (UTC ISO 8601)',to:'End (UTC ISO 8601)'};
+  return <section className="wli-subcard p-4 sm:p-5 space-y-4">
+    <header className="flex gap-3 flex-wrap items-start justify-between">
+      <div><h3 className="text-lg font-semibold">Forensic investigation workspace</h3>
+        <p className="text-xs text-slate-400 mt-1">Workspace actions never alter original evidence. Analyst statements are stored separately from original records.</p></div>
+      <div className="flex flex-wrap gap-2">
+        <button className={button} disabled={busy} onClick={()=>run(refresh)}><RefreshCw size={14}/> Reload</button>
+        <button className={button} disabled={busy} onClick={()=>run(()=>generate(true))}><Download size={14}/> Download forensic report</button>
+      </div>
     </header>
-    <p className="text-xs text-slate-300">Verified evidence stays immutable. Notes and custody declarations are separate analyst statements, not verified identities.</p>
-    <p role="status" className="text-xs text-cyan-200">{busy?'Working…':workspace?'Status: '+workspace.status+' · Revision '+workspace.revision:'Loading workspace…'}</p>
-    {error&&<p role="alert" className="text-rose-300">{error}</p>}
-    {role==='analyst'&&workspace&&<form className="space-y-2" onSubmit={e=>{e.preventDefault();void run(add);}}>
-      <label className="text-xs">Entry type <select className="bg-slate-800 p-2 rounded" value={kind} onChange={e=>setKind(e.target.value)}>
-        <option value="note">Investigation note</option><option value="custody">Custody declaration</option><option value="status">Case status</option>
-      </select></label>
-      {kind==='status'?<label className="block text-xs">New status <select value={status} onChange={e=>setStatus(e.target.value)} className="bg-slate-800 p-2 rounded">
-        <option value="open">Open</option><option value="review">Ready for review</option><option value="closed">Closed</option></select></label>:
-      <label className="block text-xs">Entry text<textarea required maxLength={2000} value={text} onChange={e=>setText(e.target.value)} className="block w-full rounded bg-slate-800 p-2 mt-1" rows={3}/></label>}
-      <button className={button} disabled={busy||kind!=='status'&&!text.trim()}>Add entry</button>
-    </form>}
-    {workspace&&<details><summary>Investigation history ({workspace.entries.length})</summary>
-      {workspace.entries.map((entry,index)=><article key={index} className="border-t border-slate-700 py-2">
-        <p className="text-xs text-slate-400">{entry.at} · {entry.role} · {entry.actor??'shared role'} · {entry.kind} {entry.disposition&&('· '+entry.disposition+' · '+entry.findingId)}</p><p className="whitespace-pre-wrap break-words">{entry.text}</p>
-      </article>)}</details>}
-    <details className="space-y-2"><summary className="font-semibold">Search a verified evidence timeline</summary>
-      <form className="grid sm:grid-cols-2 gap-2" onSubmit={e=>{e.preventDefault();void run(()=>timeline());}}>
-        {Object.entries(filters).map(([key,value])=><label className="text-xs" key={key}>{key} {key==='from'||key==='to'?'(UTC ISO 8601)':''}
-          <input className={input} value={value} maxLength={256} onChange={e=>setFilters(old=>({...old,[key]:e.target.value}))}
+    <p role="status" className="wli-context-bar text-sm">{busy?'Working…':workspace?'Status: '+workspace.status+' · Revision '+workspace.revision:'Loading workspace…'}</p>
+    {error&&<p role="alert" className="wli-alert">{error}</p>}
+    <nav aria-label="Case workspace sections" className="flex flex-wrap gap-2 border-b border-slate-700 pb-3">
+      {tabs.map(item=><button key={item.id} type="button" aria-current={tab===item.id?'page':undefined}
+        onClick={()=>setTab(item.id)} className={'wli-toggle '+(tab===item.id?'is-active':'')}><item.icon size={15}/>{item.label}</button>)}
+    </nav>
+    {tab==='summary'&&<div className="space-y-4">
+      <div className="flex flex-wrap gap-3 items-center justify-between"><div><h4 className="font-semibold">Verified evidence summary</h4>
+        <p className="text-sm text-slate-400">Generate a report directly from the verified evidence and current decisions.</p></div>
+        <button className="wli-primary" disabled={busy} onClick={()=>run(()=>generate(false))}>Analyze evidence</button></div>
+      {!report&&<div className="wli-card p-6 text-center text-slate-400 text-sm">No report generated for the current workspace revision.</div>}
+      {report&&<div className="space-y-4">
+        <div className="wli-stat-grid">{[['Valid records',report.statistics.valid],['Rejected',report.statistics.rejected],['Findings',report.analysis.findings],['Relationships',report.analysis.correlations]].map(([label,value])=><article className="wli-stat" key={label}><span>{label}</span><strong>{value}</strong></article>)}</div>
+        <div className="wli-card p-3 text-sm"><p>UTC range: {report.statistics.firstUtc??'Unknown'} to {report.statistics.lastUtc??'Unknown'}</p>
+          <p className="text-xs text-slate-400 mt-1">{report.statistics.unknownTime} unknown timestamps · {report.analysis.reconstructionLinks} reconstruction links</p></div>
+        <div className="grid sm:grid-cols-2 gap-3">
+          {([['Channels',report.statistics.channels],['Event IDs',report.statistics.eventIds],['Top users (SID)',report.statistics.topSids],['Top processes',report.statistics.topProcesses],['UTC hours',report.statistics.hoursUtc]] as [string,[string,number][]][]).map(([label,rows])=><details key={label} className="wli-disclosure">
+            <summary>{label}</summary><div className="space-y-2 mt-3">{rows.slice(0,25).map(([name,count])=><div key={name} className="flex justify-between gap-2 text-sm"><span className="break-all">{name}</span><span>{count}</span></div>)}</div>
+            {rows.length>25&&<p className="text-xs text-slate-400 mt-2">First 25 shown; download the complete report.</p>}</details>)}
+        </div>
+        <div className="wli-disclosure"><h5 className="font-semibold mb-2">Report limitations</h5><ul className="text-xs text-slate-300 list-disc pl-4 space-y-1">{report.limitations.map(x=><li key={x}>{x}</li>)}</ul></div>
+      </div>}
+    </div>}
+    {tab==='timeline'&&<section className="space-y-4">
+      <h4 className="font-semibold">Search a verified evidence timeline</h4><p className="text-sm text-slate-400">Filter verified records. Leave filters blank to browse all events.</p>
+      <form className="grid sm:grid-cols-2 gap-3" onSubmit={e=>{e.preventDefault();void run(()=>timeline());}}>
+        {Object.entries(filters).map(([key,value])=><label className="text-sm font-medium" key={key}>{fields[key as keyof typeof fields]}
+          <input className={input+' mt-1'} value={value} maxLength={256} onChange={e=>setFilters(old=>({...old,[key]:e.target.value}))}
             placeholder={key==='from'||key==='to'?'2026-01-01T00:00:00Z':''}/></label>)}
-        <button className={button} disabled={busy}>Search timeline</button>
+        <div className="sm:col-span-2"><button className="wli-primary" disabled={busy}>Search timeline</button></div>
       </form>
-      {events&&<div className="space-y-2"><p>{events.total} matching events</p>
-        {events.items.map((e,i)=><article key={i} className="border-t border-slate-700 pt-2 break-all">
-          <p>{e.timestampUtc??'Unknown time'} · {e.eventId??'Unknown event'} · {e.computer??'Unknown host'}</p>
-          <p className="text-xs">{e.channel} · record {e.recordId} · {e.sourceFile}</p><p className="text-xs font-mono">{e.sourceSha256}</p>
+      {events&&<div className="space-y-3"><p className="wli-chip">{events.total} matching events</p>
+        {events.items.map((e,i)=><article key={i} className="wli-card p-3 space-y-1 break-all">
+          <p className="text-sm font-medium">{e.timestampUtc??'Unknown time'} · Event {e.eventId??'Unknown'} · {e.computer??'Unknown host'}</p>
+          <p className="text-xs text-slate-400">{e.channel} · record {e.recordId} · {e.sourceFile}</p>
+          <details><summary className="text-xs text-cyan-200">Source SHA-256</summary><code className="block text-xs">{e.sourceSha256}</code></details>
         </article>)}
         {events.next!==null&&<button className={button} disabled={busy} onClick={()=>run(()=>timeline(events.next!))}>Next timeline page</button>}
       </div>}
-    </details>
-    <details className="space-y-2"><summary className="font-semibold">Verified findings and review</summary>
-      <div className="flex gap-2 items-center"><label className="text-xs">Severity <select className="rounded bg-slate-800 p-2" value={severity} onChange={e=>setSeverity(e.target.value)}>
-        {['','critical','high','medium','low','informational'].map(x=><option key={x} value={x}>{x||'All'}</option>)}
-      </select></label><button className={button} disabled={busy} onClick={()=>run(()=>loadFindings())}>Load findings</button></div>
-      {findings&&<div className="space-y-2"><p>{findings.total} findings</p>{findings.items.map(f=><article key={f.id} className="border-t border-slate-700 pt-2 break-all">
-        <p>{f.title} · {f.severity} · {f.confidence} · {f.ruleId}</p>
-        <p className="text-xs">{f.review?.disposition??'Unreviewed'} · {f.id}</p>
-        <details><summary>{f.referenceCount} evidence references</summary>{f.references.map((r,i)=><p key={i} className="text-xs">{r.sourceFile} · {r.sourceSha256} · record {r.recordId} · event {r.eventId}</p>)}</details>
-        {role==='analyst'&&<button className={button} onClick={()=>{setReviewId(f.id);setReason('');}}>Record disposition</button>}
+    </section>}
+    {tab==='findings'&&<section className="space-y-4">
+      <h4 className="font-semibold">Verified findings and review</h4><p className="text-sm text-slate-400">Record analyst dispositions with reasons. A rule match is an investigation lead.</p>
+      <div className="flex flex-wrap gap-3 items-end"><label className="text-sm font-medium">Severity<select className="wli-input block p-2 mt-1" value={severity} onChange={e=>setSeverity(e.target.value)}>
+        {['','critical','high','medium','low','informational'].map(x=><option key={x} value={x}>{x||'All severities'}</option>)}
+      </select></label><button className="wli-primary" disabled={busy} onClick={()=>run(()=>loadFindings())}>Load findings</button></div>
+      {findings&&<div className="space-y-3"><p className="wli-chip">{findings.total} findings</p>{findings.items.map(f=><article key={f.id} className="wli-card p-4 space-y-2 break-words">
+        <div className="flex justify-between flex-wrap gap-2"><h5 className="font-semibold">{f.title}</h5><span className="wli-chip">{f.severity} · {f.confidence}</span></div>
+        <p className="text-xs text-slate-400">{f.ruleId} · {f.review?.disposition??'Unreviewed'} · {f.id}</p>
+        <details className="wli-disclosure"><summary>{f.referenceCount} evidence references</summary>{f.references.map((r,i)=><p key={i} className="text-xs break-all mt-2">{r.sourceFile} · {r.sourceSha256} · record {r.recordId} · event {r.eventId}</p>)}</details>
+        {role==='analyst'&&<button className={button} disabled={busy} onClick={()=>{setReviewId(f.id);setReason('');}}>Record disposition</button>}
       </article>)}
-      {findings.next!==null&&<button className={button} disabled={busy} onClick={()=>run(()=>loadFindings(findings.next!))}>Next findings page</button>}
-      </div>}
-      {reviewId&&workspace&&<form className="space-y-2 rounded border border-slate-700 p-3" onSubmit={e=>{e.preventDefault();void run(saveDisposition);}}>
-        <p>Reviewing {reviewId}</p><label className="text-xs">Disposition <select className="bg-slate-800 rounded p-2" value={disposition} onChange={e=>setDisposition(e.target.value)}>
+      {findings.next!==null&&<button className={button} disabled={busy} onClick={()=>run(()=>loadFindings(findings.next!))}>Next findings page</button>}</div>}
+      {reviewId&&workspace&&<form className="wli-card p-4 space-y-3" onSubmit={e=>{e.preventDefault();void run(saveDisposition);}}>
+        <p className="text-sm font-semibold break-all">Reviewing {reviewId}</p><label className="block text-sm">Disposition <select className="wli-input p-2 mt-1" value={disposition} onChange={e=>setDisposition(e.target.value)}>
           {['unreviewed','confirmed','false_positive','needs_review'].map(x=><option key={x}>{x}</option>)}
-        </select></label><label className="block text-xs">Reason<textarea className={input} value={reason} onChange={e=>setReason(e.target.value)} maxLength={2000} required/></label>
-        <button className={button} disabled={busy||!reason.trim()}>Save signed disposition</button>
-        <button type="button" className={button} onClick={()=>setReviewId('')}>Cancel</button>
+        </select></label><label className="block text-sm">Reason<textarea className={input+' mt-1'} value={reason} onChange={e=>setReason(e.target.value)} maxLength={2000} required/></label>
+        <div className="flex flex-wrap gap-2"><button className="wli-primary" disabled={busy||!reason.trim()}>Save signed disposition</button><button type="button" className={button} onClick={()=>setReviewId('')}>Cancel</button></div>
       </form>}
-    </details>
-    {report&&<div className="space-y-3">
-      <h4 className="font-semibold">Verified evidence summary</h4>
-      <p>{report.statistics.valid} valid · {report.statistics.rejected} rejected · {report.analysis.findings} findings · {report.analysis.correlations} correlations · {report.analysis.reconstructionLinks} links</p>
-      <p>UTC range: {report.statistics.firstUtc??'Unknown'} to {report.statistics.lastUtc??'Unknown'} ({report.statistics.unknownTime} unknown timestamps)</p>
-      <div className="grid sm:grid-cols-2 gap-3">
-      {([['Channels',report.statistics.channels],['Event IDs',report.statistics.eventIds],['Top users (SID)',report.statistics.topSids],['Top processes',report.statistics.topProcesses],['UTC hours',report.statistics.hoursUtc]] as [string,[string,number][]][]).map(([label,rows])=><details key={label} className="rounded bg-slate-900 p-2">
-        <summary>{label}</summary>{rows.slice(0,25).map(([name,count])=><div key={name} className="flex justify-between gap-2"><span className="break-all">{name}</span><span>{count}</span></div>)}
-        {rows.length>25&&<p className="text-xs">First 25 shown; download the report for all listed values.</p>}
-      </details>)}
-      </div>
-      <ul className="text-xs text-slate-300 list-disc pl-4">{report.limitations.map(x=><li key={x}>{x}</li>)}</ul>
-    </div>}
+    </section>}
+    {tab==='history'&&<section className="space-y-4">
+      <h4 className="font-semibold">Notes, custody and history</h4><p className="text-sm text-slate-400">Record analyst statements and case status, with signed revision history.</p>
+      {role==='analyst'&&workspace&&<form className="wli-card p-4 space-y-3" onSubmit={e=>{e.preventDefault();void run(add);}}>
+        <label className="text-sm font-medium">Entry type <select className="wli-input block p-2 mt-1" value={kind} onChange={e=>setKind(e.target.value)}>
+          <option value="note">Investigation note</option><option value="custody">Custody declaration</option><option value="status">Case status</option></select></label>
+        {kind==='status'?<label className="block text-sm">New status <select value={status} onChange={e=>setStatus(e.target.value)} className="wli-input block p-2 mt-1">
+          <option value="open">Open</option><option value="review">Ready for review</option><option value="closed">Closed</option></select></label>:
+        <label className="block text-sm">Entry text<textarea required maxLength={2000} value={text} onChange={e=>setText(e.target.value)} className={input+' mt-1'} rows={3}/></label>}
+        <button className="wli-primary" disabled={busy||kind!=='status'&&!text.trim()}>Add entry</button>
+      </form>}
+      {workspace&&<div className="space-y-3"><p className="wli-chip">Investigation history ({workspace.entries.length})</p>
+        {workspace.entries.length===0&&<p className="text-sm text-slate-400">No analyst statements recorded yet.</p>}
+        {workspace.entries.map((entry,index)=><article key={index} className="wli-card p-3 space-y-1">
+          <p className="text-xs text-slate-400">{entry.at} · {entry.role} · {entry.actor??'shared role'} · {entry.kind} {entry.disposition&&('· '+entry.disposition+' · '+entry.findingId)}</p><p className="whitespace-pre-wrap break-words text-sm">{entry.text}</p>
+        </article>)}</div>}
+    </section>}
   </section>;
 }

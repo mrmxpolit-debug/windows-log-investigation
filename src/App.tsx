@@ -182,7 +182,7 @@ interface CorrelationRule {
   confidence: string;
 }
 
-type ActiveTab = 'intake' | 'findings' | 'correlations' | 'mitre' | 'timeline' | 'rules';
+type ActiveTab = 'overview' | 'intake' | 'findings' | 'correlations' | 'mitre' | 'timeline' | 'rules';
 
 const SEVERITY_BADGE: Record<Severity, string> = {
   critical: 'bg-rose-500/15 text-rose-300 border-rose-500/40',
@@ -192,18 +192,51 @@ const SEVERITY_BADGE: Record<Severity, string> = {
   informational: 'bg-slate-700/40 text-slate-300 border-slate-600/50',
 };
 
+type View = ActiveTab | 'cases' | 'monitor';
+type Session = {role:string;secured:boolean;token:string;actorId?:string};
+const NAV: {label:string;items:{id:View;name:string;hint:string;icon:typeof ShieldCheck}[]}[] = [
+  {label:'Investigation',items:[
+    {id:'overview',name:'Overview',hint:'Investigation summary',icon:ShieldCheck},
+    {id:'intake',name:'Evidence intake',hint:'Load and analyze logs',icon:FileCode2},
+    {id:'findings',name:'Detection findings',hint:'Review detection leads',icon:ShieldAlert},
+    {id:'correlations',name:'Correlations',hint:'Connect related activity',icon:GitBranch},
+    {id:'timeline',name:'Timeline',hint:'Inspect normalized records',icon:Clock},
+    {id:'mitre',name:'MITRE ATT&CK',hint:'Review mapped techniques',icon:Grid3X3},
+  ]},
+  {label:'Management',items:[
+    {id:'cases',name:'Saved investigations',hint:'Evidence and case history',icon:FileText},
+    {id:'rules',name:'Rules & schema',hint:'Detection configuration',icon:Layers},
+    {id:'monitor',name:'Service monitoring',hint:'Health and audit integrity',icon:ShieldCheck},
+  ]},
+];
+const PAGE_COPY:Record<ActiveTab,{title:string;description:string}> = {
+  overview:{title:'Investigation overview',description:'Start with the evidence, review detection leads, then document your conclusions.'},
+  intake:{title:'Evidence intake',description:'Load an example, upload XML or normalized JSONL, or enter your own source.'},
+  findings:{title:'Detection findings',description:'Inspect rule matches, assess severity and trace each finding to its evidence.'},
+  correlations:{title:'Correlations & reconstruction',description:'Review relationships across records and possible sequences; validate them before drawing conclusions.'},
+  timeline:{title:'Event timeline',description:'Inspect normalized records in order, with timestamps, hosts and evidence provenance.'},
+  mitre:{title:'MITRE ATT&CK',description:'Explore techniques mapped to the detected activity. A mapping is not proof of an attack.'},
+  rules:{title:'Rules & schema',description:'Inspect loaded detection rules, correlation rules and the normalized event contract.'},
+};
+
 export default function App() {
-  const [session,setSession] = useState<{role:string;secured:boolean;token:string;actorId?:string}|null>(null);
+  const [session,setSession] = useState<Session|null>(null);
   const [error,setError] = useState('');
+  const [signingIn,setSigningIn]=useState(false);
+  const [view,setView]=useState<View>('overview');
   async function login(token:string) {
+    setError('');setSigningIn(true);
     try {
       const response = await fetch('/api/session',{headers:token?{Authorization:'Bearer '+token}:{}});
       if (!response.ok) {
-        if (token) setError(response.status===429?'Try again in one minute.':'Access denied.');
+        if (token) setError(response.status===429?'Try again in one minute.':'Access denied. Check your token.');
         return;
       }
-      setSession({...await response.json(),token});
-    } catch { setError('Cannot reach the server.'); }
+      const body=await response.json();
+      setSession({...body,token});
+      setView(body.role==='monitor'?'monitor':body.role==='reviewer'?'cases':'overview');
+    } catch { setError('Cannot reach the server. Check that WLI is running.'); }
+    finally{setSigningIn(false);}
   }
   useEffect(()=>{ if (import.meta.env.DEV) void login(''); },[]);
   const api:RequestApi = React.useCallback((url:string,options:RequestInit={})=>{
@@ -211,33 +244,73 @@ export default function App() {
     if (session?.token) headers.set('Authorization','Bearer '+session.token);
     return fetch(url,{...options,headers,redirect:'error'});
   },[session]);
-  if (!session) return <main className="min-h-screen bg-slate-950 text-white grid place-items-center p-6">
-    <form className="max-w-sm w-full space-y-4 rounded-xl border border-slate-700 bg-slate-900 p-6"
+  const navigate=(next:View)=>{setView(next);window.scrollTo({top:0,behavior:'auto'});};
+  if (!session) return <main className="wli-login min-h-screen text-slate-100 grid place-items-center p-5">
+    <form className="wli-card w-full max-w-md space-y-6 p-6 sm:p-9"
       onSubmit={e=>{e.preventDefault(); const form=e.currentTarget;
         const token=String(new FormData(form).get('token')).trim(); form.reset(); void login(token);}}>
-      <h1 className="text-xl font-semibold">Windows Log Investigation</h1>
-      <label className="block text-sm">Access token
-        <input name="token" type="password" autoComplete="off" required className="mt-2 w-full p-2 bg-slate-950 rounded border border-slate-600"/>
+      <div className="wli-brand-icon w-12 h-12"><ShieldCheck size={25}/></div>
+      <div><p className="wli-eyebrow">WLI & DFP</p><h1 className="mt-2 text-2xl font-semibold">Sign in to investigations</h1>
+      <p className="mt-2 text-sm text-slate-400 leading-relaxed">Windows Log Investigation & Digital Forensics Platform. Enter your authorized access token.</p></div>
+      <label className="block text-sm font-medium">Access token
+        <input name="token" type="password" autoComplete="off" required className="wli-input mt-2 w-full p-3" placeholder="Paste your access token"/>
       </label>
-      <button className="w-full bg-cyan-400 text-slate-950 font-semibold rounded py-2">Sign in</button>
+      <button disabled={signingIn} className="wli-primary w-full py-3">{signingIn?'Signing in…':'Sign in'}</button>
       <p role="alert" className="text-sm text-rose-300">{error}</p>
+      <p className="text-xs text-slate-400 border-t border-slate-700 pt-4">Keep access tokens private. Evidence stays within the configured server environment.</p>
     </form>
   </main>;
-  return <div className="min-h-screen bg-slate-950">
-    {session.secured && <div className="max-w-7xl mx-auto p-4 space-y-3">
-      <div className="flex justify-end gap-4 text-sm text-slate-300">
-        {session.actorId??session.role} ({session.role})
-        <button className="text-cyan-300" onClick={()=>location.reload()}>Sign out</button>
+  const allowed=(id:View)=>session.role==='analyst'?id!=='monitor'&&(id!=='cases'||session.secured):session.role==='reviewer'?id==='cases':id==='monitor';
+  const casesVisible=view==='cases'||view==='monitor';
+  return <div className="wli-app min-h-screen text-slate-100">
+    <a href="#wli-content" className="wli-skip">Skip to content</a>
+    <header className="wli-global-header">
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="wli-brand-icon"><ShieldCheck className="w-5 h-5"/></div>
+        <div className="min-w-0"><p className="text-sm font-bold tracking-wide text-slate-100">WLI & DFP</p>
+          <p className="text-xs text-slate-400 truncate">Windows Log Investigation & Digital Forensics</p></div>
       </div>
-      <CaseStore api={api} role={session.role}/>
-    </div>}
-    {session.role==='analyst' && <Workspace api={api}/>}
+      <div className="flex items-center justify-end gap-2 sm:gap-4 flex-wrap">
+        <span className="wli-chip"><span className="wli-dot"/>{session.secured?'Authenticated':'Development'}</span>
+        <span className="text-xs text-slate-300 truncate max-w-[180px]" title={session.actorId??session.role}>{session.actorId??session.role} · {session.role}</span>
+        {session.secured&&<button className="wli-secondary" type="button" onClick={()=>location.reload()}>Sign out</button>}
+      </div>
+    </header>
+    <div className="wli-shell">
+      <aside className="wli-sidebar">
+        <nav className="wli-nav" aria-label="Investigation navigation">
+          {NAV.map(group=>{
+            const items=group.items.filter(item=>allowed(item.id));
+            return items.length>0&&<div key={group.label} className="wli-nav-group">
+              <p className="wli-nav-label">{group.label}</p>
+              {items.map(item=><button key={item.id} type="button" aria-current={view===item.id?'page':undefined}
+                className={'wli-nav-link '+(view===item.id?'is-active':'')} onClick={()=>navigate(item.id)}>
+                <item.icon className="w-4 h-4 shrink-0" aria-hidden="true"/>
+                <span className="min-w-0"><span className="block text-sm font-medium">{item.name}</span><span className="wli-nav-hint">{item.hint}</span></span>
+              </button>)}
+            </div>;
+          })}
+        </nav>
+        <div className="wli-sidebar-note"><ShieldCheck className="w-4 h-4 text-teal-300"/><p>Findings are leads, not proof. Verify provenance before disposition.</p></div>
+      </aside>
+      <main className="wli-page" id="wli-content">
+        {session.role==='analyst'&&<div hidden={casesVisible}>
+          <Workspace api={api} activeTab={casesVisible?'overview':view as ActiveTab} navigate={navigate} canSave={session.secured}/>
+        </div>}
+        {session.secured&&<div hidden={!casesVisible}>
+          <section className="wli-page-heading">
+            <div><p className="wli-eyebrow">Management</p><h1>{view==='monitor'?'Service monitoring':'Saved investigations'}</h1>
+              <p>{view==='monitor'?'Verify operational health and audit integrity.':'Preserve evidence, revisit cases and generate verified reports.'}</p></div>
+          </section>
+          <CaseStore api={api} role={session.role}/>
+        </div>}
+      </main>
+    </div>
   </div>;
 }
 
-function Workspace({api}:{api:RequestApi}) {
-
-  const [activeTab, setActiveTab] = useState<ActiveTab>('intake');
+function Workspace({api,activeTab,navigate,canSave}:{api:RequestApi;activeTab:ActiveTab;navigate:(view:View)=>void;canSave:boolean}) {
+  const [lastRun,setLastRun]=useState<{mode:'xml'|'jsonl';content:string;fileName:string;origin:'demo'|'provided'}|null>(null);
   const [fixtures, setFixtures] = useState<Fixture[]>([]);
   const [selectedFixtureId, setSelectedFixtureId] = useState<string>('');
   const [inputMode, setInputMode] = useState<'xml' | 'jsonl'>('xml');
@@ -256,7 +329,7 @@ function Workspace({api}:{api:RequestApi}) {
   const [selectedFinding, setSelectedFinding] = useState<DetectionFinding | null>(null);
   const [selectedEventIdx, setSelectedEventIdx] = useState<number>(0);
 
-  async function runInvestigation(mode: 'xml' | 'jsonl', content: string, fileName: string) {
+  async function runInvestigation(mode: 'xml' | 'jsonl', content: string, fileName: string, origin:'demo'|'provided'='provided') {
     setLoading(true);
     setError(null);
     try {
@@ -272,6 +345,7 @@ function Workspace({api}:{api:RequestApi}) {
         throw new Error(data.error || 'Investigation pipeline failed');
       }
       setInvestigation(data as InvestigationPayload);
+      setLastRun({mode,content,fileName,origin});
       setSelectedFinding((data.findings && data.findings[0]) || null);
       setSelectedEventIdx(0);
     } catch (err) {
@@ -302,7 +376,7 @@ function Workspace({api}:{api:RequestApi}) {
           setSelectedFixtureId(initial.id);
           setSourceFile(initial.sourceFile);
           setRawInput(initial.xml);
-          await runInvestigation('xml', initial.xml, initial.sourceFile);
+          await runInvestigation('xml', initial.xml, initial.sourceFile,'demo');
         }
       } catch (err) {
         setError((err as Error).message);
@@ -318,11 +392,12 @@ function Workspace({api}:{api:RequestApi}) {
     setInputMode('xml');
     setSourceFile(fix.sourceFile);
     setRawInput(fix.xml);
-    void runInvestigation('xml', fix.xml, fix.sourceFile);
+    void runInvestigation('xml', fix.xml, fix.sourceFile,'demo');
   }
 
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
+    e.target.value='';
     if (!files.length) return;
     if (files.reduce((size,f)=>size+f.size,0)>10*1024*1024) {
       setError('Temporary analysis is limited to 10 MiB. Use Save and analyze for larger normalized JSONL files.');
@@ -338,6 +413,7 @@ function Workspace({api}:{api:RequestApi}) {
       const text = (await Promise.all(files.map(file => file.text()))).join('\n');
       const mode = jsonl ? 'jsonl' : 'xml';
       const name = files.map(file => file.name).join(', ');
+      setSelectedFixtureId('');
       setInputMode(mode);
       setSourceFile(name);
       setRawInput(text);
@@ -379,328 +455,109 @@ function Workspace({api}:{api:RequestApi}) {
     return investigation.findings.filter((f) => f.severity === severityFilter);
   }, [investigation, severityFilter]);
 
+  const selectedFixture=fixtures.find(x=>x.id===selectedFixtureId);
+  const draftIsDemo=!!selectedFixture&&inputMode==='xml'&&sourceFile===selectedFixture.sourceFile&&rawInput===selectedFixture.xml;
+  const draftChanged=!!lastRun&&(lastRun.mode!==inputMode||lastRun.content!==rawInput||lastRun.fileName!==sourceFile);
+  const runStatus=loading?'Analysis running':!investigation?'No results yet':draftChanged||error?'Previous run':'Analysis completed';
+  const summary=investigation?.summary;
+  const exportButtons=(<div className="wli-export-options">
+    {([['events','jsonl','Events JSONL'],['findings','csv','Findings CSV'],['findings','jsonl','Findings JSONL'],['correlations','csv','Correlations CSV']] as const).map(([target,format,label])=>
+      <button key={label} type="button" className="wli-secondary" onClick={()=>void handleExport(target,format)}><Download size={14}/>{label}</button>)}
+  </div>);
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
-      {/* Header */}
-      <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-          <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-lg bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-300">
-              <ShieldCheck className="w-5 h-5" />
-            </div>
-            <div>
-              <h1 className="text-lg font-semibold tracking-tight text-slate-100">
-                Windows Log Investigation & Digital Forensics Platform
-              </h1>
-              <p className="text-xs text-slate-400">
-                XML/JSONL Ingestion · Schema 2020-12 Validation · YAML Detection Engine · Multi-Strategy Correlation
-              </p>
-            </div>
-          </div>
-
-          {investigation && (
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <button
-                type="button"
-                onClick={() => void handleExport('events', 'jsonl')}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 transition"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Events JSONL
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleExport('findings', 'csv')}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 transition"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Findings CSV
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleExport('findings', 'jsonl')}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 transition"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Findings JSONL
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleExport('correlations', 'csv')}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 transition"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Correlations CSV
-              </button>
-            </div>
-          )}
+    <div className="wli-workspace space-y-5" aria-busy={loading}>
+      <section className="wli-page-heading">
+        <div><p className="wli-eyebrow">Investigation workspace</p><h1>{PAGE_COPY[activeTab].title}</h1><p>{PAGE_COPY[activeTab].description}</p></div>
+        {investigation&&<details className="wli-export"><summary><Download size={15}/> Export results</summary>{exportButtons}</details>}
+      </section>
+      {error&&<div role="alert" className="wli-alert"><XCircle className="w-5 h-5 shrink-0"/><span>{error}</span></div>}
+      <div className="wli-context-bar" role="status">
+        <div className="flex flex-wrap gap-2 items-center min-w-0">
+          <span className={'wli-chip '+(loading||draftChanged||error?'wli-warning':investigation?'wli-success':'')}>{runStatus}</span>
+          {lastRun&&<span className="wli-chip">{lastRun.origin==='demo'?'Synthetic example':'Provided evidence'}</span>}
+          {lastRun&&<span className="text-xs text-slate-300 break-all">{lastRun.fileName}</span>}
         </div>
-
-        {/* Navigation Tabs */}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex gap-1 overflow-x-auto border-t border-slate-800/80">
-          {[
-            { id: 'intake' as const, label: 'Evidence Intake', icon: FileCode2 },
-            {
-              id: 'findings' as const,
-              label: `Detection Findings (${investigation?.summary.total_findings ?? 0})`,
-              icon: ShieldAlert,
-            },
-            {
-              id: 'correlations' as const,
-              label: `Correlations (${investigation?.summary.total_correlations ?? 0})`,
-              icon: GitBranch,
-            },
-            {
-              id: 'mitre' as const,
-              label: 'MITRE ATT&CK',
-              icon: Grid3X3,
-            },
-            {
-              id: 'timeline' as const,
-              label: `Timeline & Normalized (${investigation?.events.length ?? 0})`,
-              icon: Clock,
-            },
-            {
-              id: 'rules' as const,
-              label: `Rules & Schema (${detectionRules.length})`,
-              icon: Layers,
-            },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 whitespace-nowrap transition ${
-                  active
-                    ? 'border-cyan-400 text-cyan-300 bg-slate-800/40'
-                    : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-900/60'
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-      </header>
-
-      {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
-        {error && (
-          <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200 flex items-center gap-2">
-            <XCircle className="w-4 h-4 shrink-0 text-rose-400" />
-            <span>{error}</span>
+        <span className="text-xs text-slate-400">{investigation?'Temporary analysis · not saved':'Load a source to begin'}</span>
+      </div>
+      {(activeTab==='overview'||activeTab==='intake')&&<section className="wli-stat-grid" aria-label="Investigation results">
+        <article className="wli-stat"><span>Validated events</span><strong>{summary?summary.events_valid:'—'}</strong><small>{summary?summary.events_read+' received':'Awaiting analysis'}</small></article>
+        <article className="wli-stat"><span>Schema validation</span><strong className={summary?.events_malformed?'text-amber-300':'text-teal-300'}>{summary?(summary.events_malformed===0?'Valid':summary.events_malformed+' invalid'):'—'}</strong><small>Normalized event schema</small></article>
+        <button className="wli-stat wli-stat-button" type="button" onClick={()=>navigate('findings')}><span>Detection findings</span><strong className="text-amber-300">{summary?.total_findings??'—'}</strong><small>Review rule matches →</small></button>
+        <button className="wli-stat wli-stat-button" type="button" onClick={()=>navigate('correlations')}><span>Correlations</span><strong className="text-cyan-300">{summary?.total_correlations??'—'}</strong><small>Inspect related activity →</small></button>
+      </section>}
+      {activeTab==='overview'&&<div className="space-y-5">
+        <section className="grid gap-4 lg:grid-cols-2">
+          <article className="wli-card p-6 space-y-3">
+            <div className="wli-brand-icon"><FileCode2 size={20}/></div><h2 className="text-lg font-semibold">Start an investigation</h2>
+            <p className="text-sm text-slate-400">Choose a synthetic example or provide XML / normalized JSONL. Temporary analysis lets you explore events without storing a saved case.</p>
+            <button className="wli-primary" type="button" onClick={()=>navigate('intake')}>Open evidence intake</button>
+          </article>
+          {canSave?<article className="wli-card p-6 space-y-3">
+            <div className="wli-brand-icon"><FileText size={20}/></div><h2 className="text-lg font-semibold">Manage saved evidence</h2>
+            <p className="text-sm text-slate-400">Create a signed case, check original bytes, review findings and preserve analyst notes separately from evidence.</p>
+            <button className="wli-secondary" type="button" onClick={()=>navigate('cases')}>Open saved investigations</button>
+          </article>:<article className="wli-card p-6 space-y-3"><h2 className="text-lg font-semibold">Temporary development session</h2><p className="text-sm text-slate-400">Saved cases require a secured server session. Temporary investigation remains available.</p></article>}
+        </section>
+        <section className="wli-card p-5 space-y-4"><h2 className="text-lg font-semibold">Investigation workflow</h2>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            {([{id:'intake',n:'01',title:'Load evidence',desc:'Choose source and validate format.'},{id:'findings',n:'02',title:'Review findings',desc:'Inspect severity and rule matches.'},
+              {id:'correlations',n:'03',title:'Connect activity',desc:'Examine possible relationships.'},{id:'timeline',n:'04',title:'Trace records',desc:'Verify timestamps and provenance.'}] as const).map(step=>
+                <button className="wli-workflow-step" key={step.id} onClick={()=>navigate(step.id)} type="button"><span className="wli-step-number">{step.n}</span><strong>{step.title}</strong><small>{step.desc}</small></button>)}
           </div>
-        )}
-
-        {/* Provenance & Summary KPI Bar */}
-        {investigation && (
-          <section className="grid grid-cols-2 md:grid-cols-5 gap-3">
-            <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3.5">
-              <div className="text-xs text-slate-400">Events Normalized</div>
-              <div className="mt-1 text-2xl font-semibold font-mono text-slate-100">
-                {investigation.summary.events_valid}
-                <span className="text-xs font-normal text-slate-400 ml-1.5">
-                  / {investigation.summary.events_read} read
-                </span>
-              </div>
-            </div>
-            <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3.5">
-              <div className="text-xs text-slate-400">Schema 2020-12</div>
-              <div className="mt-1 flex items-center gap-1.5 text-lg font-semibold">
-                {investigation.summary.events_malformed === 0 ? (
-                  <>
-                    <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                    <span className="text-emerald-300">Valid</span>
-                  </>
-                ) : (
-                  <>
-                    <AlertTriangle className="w-5 h-5 text-amber-400" />
-                    <span className="text-amber-300">
-                      {investigation.summary.events_malformed} invalid
-                    </span>
-                  </>
-                )}
-              </div>
-            </div>
-            <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3.5">
-              <div className="text-xs text-slate-400">Detection Findings</div>
-              <div className="mt-1 text-2xl font-semibold font-mono text-amber-300">
-                {investigation.summary.total_findings}
-              </div>
-            </div>
-            <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3.5">
-              <div className="text-xs text-slate-400">Correlations</div>
-              <div className="mt-1 text-2xl font-semibold font-mono text-cyan-300">
-                {investigation.summary.total_correlations}
-              </div>
-            </div>
-            <div className="col-span-2 md:col-span-1 rounded-lg border border-slate-800 bg-slate-900/70 p-3.5">
-              <div className="text-xs text-slate-400">Source SHA-256</div>
-              <div
-                className="mt-1.5 text-xs font-mono text-slate-300 truncate"
-                title={investigation.provenance.source_sha256}
-              >
-                {investigation.provenance.source_sha256}
-              </div>
-              <div className="text-[11px] text-slate-500 truncate mt-0.5">
-                {investigation.provenance.source_file}
-              </div>
+        </section>
+      </div>}
+      {activeTab==='intake'&&<div className="space-y-5">
+        <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+          <section className="wli-card p-5 space-y-4">
+            <div className="flex items-start gap-3"><span className="wli-step-number">01</span><div><h2 className="text-base font-semibold">Choose an evidence source</h2><p className="text-sm text-slate-400">Examples are fictional records for training.</p></div></div>
+            <label className="block text-sm font-medium">Built-in scenario
+              <select className="wli-input mt-2 w-full p-3" value={selectedFixtureId} onChange={e=>{if(e.target.value)handleSelectFixture(e.target.value);}} disabled={loading||!fixtures.length}>
+                <option value="">Select an example</option>{fixtures.map(fix=><option key={fix.id} value={fix.id}>{fix.name}</option>)}
+              </select>
+            </label>
+            {selectedFixture&&<div className="wli-subcard p-3"><span className="wli-chip">Synthetic example</span><p className="text-sm text-slate-300 mt-2 leading-relaxed">{selectedFixture.description}</p></div>}
+            <div className="border-t border-slate-700 pt-4 space-y-3">
+              <h3 className="text-sm font-semibold">Upload your own file</h3><p className="text-xs text-slate-400">One XML or multiple normalized JSONL files; up to 10 MiB total for temporary analysis.</p>
+              <label className="wli-secondary cursor-pointer justify-center w-full"><Upload size={16}/> Upload XML or JSONL files
+                <input type="file" multiple accept=".xml,.jsonl,.json" onChange={handleFileUpload} className="sr-only" disabled={loading}/>
+              </label>
+              {canSave&&<button className="text-cyan-300 text-sm underline" onClick={()=>navigate('cases')} type="button">Need to retain a case? Open saved investigations.</button>}
             </div>
           </section>
-        )}
-
-        {/* TAB 1: EVIDENCE INTAKE */}
-        {activeTab === 'intake' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-4 space-y-4">
-              <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-4 space-y-3">
-                <h2 className="text-sm font-semibold text-slate-200">
-                  Built-in Scenarios & Synthetic Fixtures
-                </h2>
-                <p className="text-xs text-slate-400">
-                  Select a repository fixture from <code className="text-slate-300">tests/fixtures/phase1/</code> or the multi-stage attack sequence.
-                </p>
-                <div className="space-y-2">
-                  {fixtures.map((fix) => (
-                    <button
-                      key={fix.id}
-                      type="button"
-                      onClick={() => handleSelectFixture(fix.id)}
-                      className={`w-full text-left rounded-md border p-3 transition ${
-                        selectedFixtureId === fix.id
-                          ? 'border-cyan-500/60 bg-cyan-500/10'
-                          : 'border-slate-800 bg-slate-950/50 hover:border-slate-700'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-medium text-slate-100">{fix.name}</span>
-                        <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
-                          {fix.category === 'attack_scenario' ? 'Scenario' : 'Fixture'}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-xs text-slate-400 leading-relaxed">
-                        {fix.description}
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {investigation && (
-                <div className="rounded-lg border border-slate-800 bg-slate-900/60 p-4 space-y-2.5">
-                  <h3 className="text-sm font-semibold text-slate-200">Rule Execution Summary</h3>
-                  <div className="space-y-1.5 max-h-72 overflow-y-auto pr-1">
-                    {investigation.ruleStats.map((rs) => (
-                      <div
-                        key={rs.rule_id}
-                        className="flex items-center justify-between text-xs py-1 border-b border-slate-800/70 last:border-0"
-                      >
-                        <div className="truncate pr-2">
-                          <span className="font-mono text-slate-300">{rs.rule_id}</span>
-                          <span className="text-slate-500 ml-1.5">{rs.rule_title}</span>
-                        </div>
-                        <span
-                          className={`font-mono px-1.5 py-0.5 rounded ${
-                            rs.findings > 0
-                              ? 'bg-amber-500/20 text-amber-300'
-                              : 'bg-slate-800 text-slate-400'
-                          }`}
-                        >
-                          {rs.findings}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
+          <section className="wli-card min-w-0 p-5 space-y-4">
+            <div className="flex items-start gap-3"><span className="wli-step-number">02</span><div><h2 className="text-base font-semibold">Configure & run</h2><p className="text-sm text-slate-400">Review the selected format and evidence name before analysis.</p></div></div>
+            <div className="flex flex-wrap gap-2" aria-label="Evidence format">
+              <button type="button" aria-pressed={inputMode==='xml'} className={'wli-toggle '+(inputMode==='xml'?'is-active':'')} onClick={()=>setInputMode('xml')}>Windows Event XML</button>
+              <button type="button" aria-pressed={inputMode==='jsonl'} className={'wli-toggle '+(inputMode==='jsonl'?'is-active':'')} onClick={()=>setInputMode('jsonl')}>Normalized JSONL</button>
             </div>
-
-            <div className="lg:col-span-8 rounded-lg border border-slate-800 bg-slate-900/60 p-4 flex flex-col gap-4">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setInputMode('xml')}
-                    className={`px-3 py-1.5 rounded text-xs font-medium border ${
-                      inputMode === 'xml'
-                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                        : 'border-slate-700 bg-slate-800 text-slate-300'
-                    }`}
-                  >
-                    Windows Event XML
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setInputMode('jsonl')}
-                    className={`px-3 py-1.5 rounded text-xs font-medium border ${
-                      inputMode === 'jsonl'
-                        ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-200'
-                        : 'border-slate-700 bg-slate-800 text-slate-300'
-                    }`}
-                  >
-                    Normalized JSONL
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-2">
-                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 cursor-pointer transition">
-                    <Upload className="w-3.5 h-3.5" />
-                    Upload XML or JSONL files
-                    <input
-                      type="file" multiple
-                      accept=".xml,.jsonl,.json"
-                      onChange={handleFileUpload}
-                      className="hidden"
-                    />
-                  </label>
-                  <button
-                    type="button"
-                    disabled={loading}
-                    onClick={() => void runInvestigation(inputMode, rawInput, sourceFile)}
-                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded bg-cyan-500 hover:bg-cyan-400 disabled:opacity-50 text-slate-950 font-semibold text-xs transition"
-                  >
-                    <Play className="w-3.5 h-3.5" />
-                    {loading ? 'Running Pipeline...' : 'Run Investigation Pipeline'}
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-slate-400 shrink-0">Provenance source_file:</span>
-                <input
-                  type="text"
-                  value={sourceFile}
-                  onChange={(e) => setSourceFile(e.target.value)}
-                  className="flex-1 rounded border border-slate-700 bg-slate-950 px-2.5 py-1 text-xs font-mono text-slate-200 focus:outline-none focus:border-cyan-500"
-                />
-              </div>
-
-              <textarea
-                value={rawInput}
-                onChange={(e) => setRawInput(e.target.value)}
-                spellCheck={false}
-                placeholder={
-                  inputMode === 'xml'
-                    ? 'Paste <Event xmlns="http://schemas.microsoft.com/win/2004/08/events/event">...</Event> XML...'
-                    : 'Paste normalized JSONL records (one JSON object per line)...'
-                }
-                className="w-full h-[460px] rounded-md border border-slate-800 bg-slate-950 p-3 font-mono text-xs text-slate-200 leading-relaxed focus:outline-none focus:border-cyan-500"
-              />
-            </div>
-          </div>
-        )}
-
+            <label className="block text-sm font-medium">Source file name<input type="text" value={sourceFile} onChange={e=>setSourceFile(e.target.value)} className="wli-input w-full p-2.5 mt-2 font-mono text-xs"/></label>
+            <details className="wli-disclosure">
+              <summary>Show / edit raw evidence <span className="text-xs text-slate-400">({rawInput.length.toLocaleString()} characters)</span></summary>
+              <textarea aria-label="Raw evidence" value={rawInput} onChange={e=>setRawInput(e.target.value)} spellCheck={false}
+                placeholder={inputMode==='xml'?'Paste Windows Event XML…':'Paste normalized JSONL records…'} className="wli-input w-full h-64 p-3 font-mono text-xs leading-relaxed mt-3 resize-y"/>
+            </details>
+            <button type="button" disabled={loading||!rawInput.trim()} onClick={()=>void runInvestigation(inputMode,rawInput,sourceFile,draftIsDemo?'demo':'provided')} className="wli-primary"><Play size={16}/>{loading?'Running analysis…':'Run investigation'}</button>
+            {draftChanged&&<p className="text-amber-300 text-xs">The source has been edited. Run analysis again to update the displayed results.</p>}
+          </section>
+        </div>
+        <section className="wli-card p-5 space-y-3"><div className="flex items-start gap-3"><span className="wli-step-number">03</span><div><h2 className="text-base font-semibold">Review the results</h2><p className="text-sm text-slate-400">Check the normalized events, findings and related activity before reaching conclusions.</p></div></div>
+          <div className="flex flex-wrap gap-2"><button className="wli-secondary" type="button" onClick={()=>navigate('findings')}>View findings</button><button className="wli-secondary" type="button" onClick={()=>navigate('correlations')}>View correlations</button><button className="wli-secondary" type="button" onClick={()=>navigate('timeline')}>Inspect timeline</button></div>
+        </section>
+      </div>}
+      {investigation&&(activeTab==='overview'||activeTab==='intake')&&<details className="wli-card wli-disclosure p-4">
+        <summary>Source provenance & rule execution <span className="text-slate-400 text-xs">Technical details</span></summary>
+        <div className="mt-3 space-y-3"><p className="text-xs text-slate-400">Source SHA-256</p><code className="block break-all text-xs text-cyan-200">{investigation.provenance.source_sha256}</code>
+          <p className="text-xs text-slate-400">Processed at: {investigation.provenance.processed_at}</p>
+          <div className="overflow-x-auto"><table className="wli-table"><thead><tr><th>Rule</th><th>Events evaluated</th><th>Findings</th><th>Errors</th></tr></thead><tbody>{investigation.ruleStats.map(rs=><tr key={rs.rule_id}><td><div className="text-slate-100">{rs.rule_title}</div><code className="text-slate-400">{rs.rule_id}</code></td><td>{rs.events_evaluated}</td><td>{rs.findings}</td><td>{rs.errors}</td></tr>)}</tbody></table></div>
+        </div></details>}
+      {!investigation&&(['findings','correlations','timeline'] as string[]).includes(activeTab)&&<div className="wli-card p-8 text-center"><h2 className="font-semibold">No investigation results</h2><p className="text-slate-400 text-sm mt-2">Run evidence analysis to populate this view.</p><button className="wli-primary mt-4" onClick={()=>navigate('intake')}>Open evidence intake</button></div>}
         {/* TAB 2: DETECTION FINDINGS */}
         {activeTab === 'findings' && investigation && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-7 space-y-4">
+            <div className="lg:col-span-7 min-w-0 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {(['all', 'critical', 'high', 'medium', 'low'] as const).map((sev) => (
+                  {(['all', 'critical', 'high', 'medium', 'low', 'informational'] as const).map((sev) => (
                     <button
                       key={sev}
                       type="button"
@@ -738,8 +595,8 @@ function Workspace({api}:{api:RequestApi}) {
                       }`}
                     >
                       <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <div className="flex items-center gap-2">
+                        <div className="min-w-0 break-words">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-mono text-xs text-cyan-300">{f.rule_id}</span>
                             <span className="text-sm font-medium text-slate-100">{f.title}</span>
                           </div>
@@ -766,9 +623,9 @@ function Workspace({api}:{api:RequestApi}) {
               )}
             </div>
 
-            <div className="lg:col-span-5">
+            <div className="lg:col-span-5 min-w-0">
               {selectedFinding ? (
-                <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-4 space-y-4 sticky top-4">
+                <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-4 space-y-4 lg:sticky lg:top-24">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="text-xs font-mono text-cyan-300">
@@ -944,7 +801,7 @@ function Workspace({api}:{api:RequestApi}) {
               if (matched) {
                 setSelectedFinding(matched);
                 setSeverityFilter('all');
-                setActiveTab('findings');
+                navigate('findings');
               }
             }}
           />
@@ -953,7 +810,7 @@ function Workspace({api}:{api:RequestApi}) {
         {/* TAB 5: TIMELINE & NORMALIZED INSPECTOR */}
         {activeTab === 'timeline' && investigation && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-6 space-y-2">
+            <div className="lg:col-span-6 min-w-0 space-y-2">
               {investigation.timeline.map((item, idx) => {
                 const ev = item.event;
                 return (
@@ -998,9 +855,9 @@ function Workspace({api}:{api:RequestApi}) {
               })}
             </div>
 
-            <div className="lg:col-span-6">
+            <div className="lg:col-span-6 min-w-0">
               {investigation.timeline[selectedEventIdx] && (
-                <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-4 space-y-3 sticky top-4">
+                <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-4 space-y-3 lg:sticky lg:top-24">
                   <div className="flex items-center justify-between">
                     <h3 className="text-sm font-semibold text-slate-200 flex items-center gap-2">
                       <FileText className="w-4 h-4 text-cyan-400" />
@@ -1109,7 +966,6 @@ function Workspace({api}:{api:RequestApi}) {
             )}
           </div>
         )}
-      </main>
     </div>
   );
 }

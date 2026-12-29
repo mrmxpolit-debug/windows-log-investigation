@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { ForensicWorkspace } from './ForensicWorkspace';
+import {FileText,RefreshCw,ShieldCheck,Upload,Download,ArrowLeft} from 'lucide-react';
 
 type SavedCase = {
   id:string; name:string; created:string; bytes:number; sha256:string; error?:string;
@@ -57,6 +58,7 @@ export function CaseStore({api,role}:{api:RequestApi;role:string}) {
     await refresh();
     setCases(old=>[record,...old.filter(x=>x.id!==record.id)]);
     setExpected('');
+    setSelected(record.id);
     setMessage('Saved '+record.name+' · '+record.events_valid+' valid records · '+record.events_malformed+' rejected');
   }
   async function read(item:SavedCase,part:string) {
@@ -72,41 +74,60 @@ export function CaseStore({api,role}:{api:RequestApi;role:string}) {
     link.click();
     setTimeout(()=>URL.revokeObjectURL(link.href),30000);
   }
-  const button = 'rounded border border-slate-600 px-3 py-1 text-xs text-cyan-200 disabled:opacity-50';
-  return <section className="rounded-xl border border-slate-700 bg-slate-900 p-4 text-slate-100 space-y-3">
-    <div className="flex flex-wrap gap-3 items-center">
-      <strong className="mr-auto">{role==='monitor'?'Service monitoring':'Saved investigations'}</strong>
-      <span className="text-xs text-slate-300">{metrics.active??0} active · {metrics.stored??0} saved since restart · {metrics.integrityFailures??0} integrity failures</span>
-      <button className={button} disabled={busy} onClick={()=>task(()=>refresh())}>Refresh</button>
-    </div>
-    {role==='monitor' && <pre>{JSON.stringify(metrics,null,2)}</pre>}
-    {role==='analyst' && <>
-      <p className="text-xs text-slate-300">Save original bytes and results on this server. One normalized JSONL file up to 128 MiB or XML up to 10 MiB. Maximum 200,000 records. Temporary analysis remains available below.</p>
-      <div className="flex flex-wrap gap-2">
-        <input aria-label="Expected SHA-256" placeholder="Expected SHA-256 (optional)" value={expected} onChange={e=>setExpected(e.target.value)} className="flex-1 rounded bg-slate-950 p-2 font-mono text-xs"/>
-        <label className={button+' cursor-pointer'}>Save and analyze
-          <input hidden type="file" disabled={busy} accept=".xml,.jsonl,.ndjson" onChange={e=>{
-            const file=e.target.files?.[0]; e.target.value=''; if(file) void task(()=>store(file));
-          }}/>
-        </label>
+  const button='wli-secondary';
+  const selectedCase=cases.find(item=>item.id===selected);
+  const stat=(label:string,value:string|number,detail:string)=><article className="wli-stat"><span>{label}</span><strong>{value}</strong><small>{detail}</small></article>;
+  const metricState=(key:string)=>metrics[key]===undefined?'Not checked':metrics[key]===200?'Healthy':'Attention';
+  return <section className="wli-case-store space-y-5 text-slate-100">
+    <div className="wli-context-bar"><div className="flex flex-wrap gap-3 items-center">
+      <span className="wli-chip">{metrics.active??'—'} active</span><span className="wli-chip">{metrics.stored??'—'} saved since restart</span>
+      <span className={'wli-chip '+((metrics.integrityFailures??0)>0?'wli-warning':'')}>{metrics.integrityFailures??'—'} integrity failures</span>
+    </div><button className={button} disabled={busy} onClick={()=>task(()=>refresh())}><RefreshCw size={15}/> Refresh</button></div>
+    {role==='monitor'&&<div className="space-y-4">
+      <div className="wli-stat-grid">{stat('Storage',metricState('storageStatus'),'Verified storage health')}
+        {stat('Detection rules',metricState('ruleStatus'),'Service rule health')}
+        {stat('Signed audit',metricState('auditStatus'),metrics.auditEntries===undefined?'Awaiting response':metrics.auditEntries+' audit entries')}
+        {stat('Saved cases',metrics.cases??'—','Available case count')}</div>
+      <details className="wli-card wli-disclosure p-4"><summary>Detailed service diagnostics</summary><pre className="mt-3 text-xs overflow-x-auto">{JSON.stringify(metrics,null,2)}</pre></details>
+    </div>}
+    {role==='analyst'&&<section className="wli-card p-5 space-y-4">
+      <div className="flex gap-3 items-start"><div className="wli-brand-icon"><Upload size={19}/></div><div><h2 className="text-lg font-semibold">Create a saved investigation</h2>
+        <p className="text-sm text-slate-400 mt-1">Save original bytes and verified analysis results on this server. One normalized JSONL file up to 128 MiB or XML up to 10 MiB. Maximum 200,000 records.</p></div></div>
+      <div className="grid gap-3 md:grid-cols-[1fr_auto] md:items-end">
+        <label className="text-sm font-medium">Expected SHA-256 (optional)<input placeholder="Paste the expected digest, if available" aria-label="Expected SHA-256" value={expected} onChange={e=>setExpected(e.target.value)} className="wli-input block w-full p-3 mt-2 font-mono text-xs"/></label>
+        <label className={'wli-primary cursor-pointer '+(busy?'opacity-50':'')}><Upload size={16}/> Save and analyze
+          <input className="sr-only" type="file" disabled={busy} accept=".xml,.jsonl,.ndjson" onChange={e=>{
+            const file=e.target.files?.[0];e.target.value='';if(file)void task(()=>store(file));
+          }}/></label>
       </div>
-    </>}
-    <div role="status" className="text-sm text-cyan-200">{busy?'Working…':message}</div>
-    {role!=='monitor' && <details open={role==='reviewer'}>
-      <summary className="cursor-pointer text-sm">Case history ({cases.length} loaded)</summary>
-      {cases.map(item=><article key={item.id} className="border-t border-slate-700 py-3 space-y-2 text-sm break-all">
-        {item.error ? <p>{item.id} · {item.error}</p> : <>
-          <strong>{item.name}</strong> · {item.created} · {item.bytes} bytes
-          <p>{item.events_valid} valid · {item.events_malformed} rejected · {item.findings} findings · {item.correlations} correlations · {item.links} links</p>
-          <p className="font-mono text-xs text-slate-300">SHA-256 {item.sha256}</p>
-          <div className="flex flex-wrap gap-2"><button className={button} onClick={()=>setSelected(old=>old===item.id?null:item.id)}>{selected===item.id?'Close workspace':'Open investigation'}</button>{['verify','input','results'].map(part=>
-            <button key={part} className={button} disabled={busy} onClick={()=>task(()=>read(item,part))}>
-              {part==='verify'?'Verify integrity':'Download '+part}
-            </button>)}</div>
-          {selected===item.id&&<ForensicWorkspace key={item.id} api={api} role={role} id={item.id}/>}
-        </>}
-      </article>)}
-      {next && <button className={button} disabled={busy} onClick={()=>task(()=>refresh(next))}>Load more</button>}
-    </details>}
+    </section>}
+    <div role="status" className={message||busy?'wli-context-bar text-sm text-cyan-200':'sr-only'}>{busy?'Working…':message}</div>
+    {role!=='monitor'&&<section className="wli-card p-5 space-y-4">
+      {selectedCase?<div className="space-y-4">
+        <button type="button" onClick={()=>setSelected(null)} className="wli-secondary"><ArrowLeft size={15}/> Back to case history</button>
+        <div className="wli-subcard p-4 min-w-0">
+          <h2 className="text-lg font-semibold break-all">{selectedCase.name}</h2>
+          <p className="text-xs text-slate-400 mt-1">{selectedCase.created} · {selectedCase.bytes} bytes</p>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-3">{[['Valid events',selectedCase.events_valid],['Rejected',selectedCase.events_malformed],['Findings',selectedCase.findings],['Correlations',selectedCase.correlations]].map(([label,value])=><div className="wli-subcard p-3" key={label}><p className="text-xs text-slate-400">{label}</p><strong className="text-lg">{value}</strong></div>)}</div>
+          <div className="mt-3"><button className="wli-secondary" disabled={busy} onClick={()=>task(()=>read(selectedCase,'verify'))}><ShieldCheck size={16}/> Verify integrity</button></div>
+          <details className="wli-disclosure mt-3"><summary>Evidence digest & downloads</summary>
+            <p className="font-mono break-all text-xs text-slate-300 mt-3">SHA-256 {selectedCase.sha256}</p>
+            <div className="flex flex-wrap gap-2 mt-3">{['input','results'].map(part=><button className={button} key={part} disabled={busy} onClick={()=>task(()=>read(selectedCase,part))}><Download size={14}/> {part==='input'?'Download original input':'Download analysis results'}</button>)}</div>
+          </details>
+        </div>
+        <ForensicWorkspace key={selectedCase.id} api={api} role={role} id={selectedCase.id}/>
+      </div>:<div className="space-y-4">
+        <div className="flex items-center justify-between gap-3"><div><h2 className="text-lg font-semibold">Case history</h2><p className="text-sm text-slate-400">{cases.length} loaded · choose a saved case to review evidence and notes.</p></div><FileText className="text-cyan-300 w-5 h-5"/></div>
+        {cases.length===0&&<div className="wli-subcard p-8 text-center"><h3 className="font-semibold">No saved investigations</h3><p className="text-sm text-slate-400 mt-2">{role==='analyst'?'Use Save and analyze to add your first evidence file.':'No saved case is available for review.'}</p></div>}
+        {cases.map(item=><article key={item.id} className="wli-subcard p-4">
+          {item.error?<p className="text-rose-300 break-all">{item.id} · {item.error}</p>:<div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-4">
+            <div className="min-w-0 flex-1"><h3 className="font-semibold text-slate-100 break-all">{item.name}</h3><p className="text-xs text-slate-400 mt-1">{item.created} · {item.bytes} bytes</p>
+              <div className="flex flex-wrap gap-2 mt-3"><span className="wli-chip">{item.events_valid} valid</span><span className="wli-chip">{item.findings} findings</span><span className="wli-chip">{item.correlations} correlations</span><span className="wli-chip">{item.links} links</span>{item.events_malformed>0&&<span className="wli-chip wli-warning">{item.events_malformed} rejected</span>}</div>
+            </div><button className="wli-primary" onClick={()=>setSelected(item.id)}>Open investigation</button>
+          </div>}
+        </article>)}
+        {next&&<button className={button} disabled={busy} onClick={()=>task(()=>refresh(next))}>Load more</button>}
+      </div>}
+    </section>}
   </section>;
 }
