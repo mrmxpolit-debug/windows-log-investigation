@@ -50,3 +50,9 @@ output/
 
 # Local audit transcripts
 AUDIT_*.txt
+
+# Node dashboard
+node_modules/
+.vite/
+coverage/
+npm-debug.log*

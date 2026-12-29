@@ -1,290 +1,82 @@
-# Windows Log Investigation & Digital Forensics Platform (WLI & DFP)
+# Windows Log Investigation & Digital Forensics Platform
 
-A Python-based platform for ingesting, normalizing, analyzing, and investigating Windows Event Log data. The project aims to provide a reproducible and evidence-preserving workflow for digital forensics and security event investigation.
+**Investigate Windows events from the first failed sign-in to the last audit record.** WLI & DFP is a local investigation dashboard built with React, TypeScript and Express. It connects Windows event records to detection rules, a timeline and MITRE ATT&CK techniques.
 
-## Project Overview
+[Run the demo](#run-the-demo) · [Walk through the case](#walk-through-the-case) · [Verify the results](#verify-the-results) · [Explore the code](#explore-the-code)
 
-Windows Event Logs contain valuable information for security monitoring, incident response, and digital forensic investigations.
+![Detection findings with the selected logon record, rule details and source hash](docs/images/dashboard.png)
 
-WLI & DFP is designed to process Windows event-log evidence and convert it into structured, traceable data that can be used for detection and investigation.
+*The built-in case uses synthetic data. Select a finding to inspect the host, record ID, matched fields and source hash.*
 
-**Core workflow:**
+## Run the demo
 
-Evidence Intake → EVTX Parsing → Raw Data Extraction → Event Normalization → Schema Validation → Threat Detection → Correlation → Timeline Analysis → Reporting
+Use **Node.js 24** and npm in an isolated development environment. No Windows host or real logs are needed. The server listens on all interfaces on port 3000 and has no sign-in screen. Keep the port off shared networks and use synthetic data.
 
-## Implementation Status
-
-### Phase 1 — Evidence Ingestion and Normalization
-
-Implemented components include:
-
-- EVTX ingestion and parsing.
-- Source SHA-256 hash computation.
-- Raw JSONL generation.
-- Standardized event normalization.
-- JSON Schema 2020-12 validation.
-- Deterministic JSON serialization.
-- Provenance and source traceability.
-- Unit, integration, and negative test coverage.
-
-### Phase 2 — Hybrid Windows Event Detection Engine
-
-Implemented components include:
-
-- Configurable detection engine.
-- Field-matching operators and logical conditions.
-- Detection rule loading and evaluation.
-- Offline detection using normalized JSONL data.
-- Live Windows Event Log collection adapter.
-- Structured detection findings.
-- JSONL and CSV exports.
-- MITRE ATT&CK technique mappings.
-- Twelve detection rule configurations.
-
-### Phase 3 — Architecture and Technical Specifications
-
-A Phase 3 specification package is included in the repository.
-
-It documents planned architecture and extensions covering:
-
-- Data contracts.
-- Detection engine improvements.
-- Offline and live adapters.
-- Rule schema.
-- Export functionality.
-- Testing strategy.
-- System integration.
-- Deployment.
-- Security.
-- Operational requirements.
-
-These documents are design specifications; they should not be interpreted as proof that all Phase 3 features have been implemented.
-
-## Project Architecture
-
-```text
-Windows Event Log Evidence
-          |
-          v
-   EVTX Ingestion
-          |
-          v
-     Raw JSONL
-          |
-          v
-   Event Normalization
-          |
-          v
-   Schema Validation
-          |
-          v
- Normalized Event Data
-          |
-          v
-    Detection Engine
-          |
-          v
-   Detection Findings
-          |
-          v
-    Export and Analysis
-```
-
-### Main Source Directories
-
-| Directory | Purpose |
-|---|---|
-| `src/ingestion/` | EVTX ingestion and parsing |
-| `src/normalization/` | Event normalization and pipeline |
-| `src/detections/` | Detection engine, models, adapters, and exports |
-| `src/correlation/` | Correlation-related components |
-| `src/interface/` | Interface-related components |
-| `src/mapping/` | Mapping-related components |
-| `src/reporting/` | Reporting-related components |
-| `src/timeline/` | Timeline-related components |
-| `configs/rules/` | Detection rule configurations |
-| `configs/correlation_rules/` | Correlation rule configurations |
-| `schemas/` | Event data schemas |
-| `tests/` | Automated tests and test fixtures |
-| `docs/` | Architecture, methodology, and technical specifications |
-
-## Technology Stack
-
-- **Language:** Python
-- **Event Processing:** Windows EVTX and XML event data
-- **Data Format:** JSON and JSONL
-- **Validation:** JSON Schema
-- **Testing:** pytest
-- **Configuration:** YAML
-- **Version Control:** Git and GitHub
-
-See `requirements.txt` for the project's Python dependencies.
-
-## Installation
-
-### 1. Clone the Repository
-
-```powershell
+```sh
 git clone https://github.com/mrmxpolit-debug/windows-log-investigation.git
 cd windows-log-investigation
+npm install
+node --import tsx server.ts
 ```
 
-### 2. Create a Virtual Environment
+Open [localhost:3000](http://localhost:3000). **Evidence Intake** automatically runs **Multi-Stage Intrusion Scenario (12 Events)**. To replay it, select the scenario and click **Run Investigation Pipeline**.
 
-```powershell
-python -m venv .venv
+## Walk through the case
+
+Five failed logons for `svc_backup` appear on `DC01.corp.local`. Eighteen seconds after the last failure, the same account signs in successfully. What happened next?
+
+| UTC | Windows event IDs | What to inspect |
+| --- | --- | --- |
+| 08:00:10–08:01:10 | 4625 × 5 | Compare the account and host across the failed logons. |
+| 08:01:28–08:01:30 | 4624, 4672 | Check the successful logon and subsequent privilege assignment. |
+| 08:02:05–08:02:22 | 4688, 4104 | Compare the process creation record with the PowerShell script block. |
+| 08:03:00–08:04:00 | 4698, 4720, 1102 | Review scheduled task creation, account creation and audit log clearing. |
+
+**Timeline & Normalized** shows the record behind each event. **Correlations** groups related findings for review. **MITRE ATT&CK** shows which techniques the matched rules reference.
+
+| Timeline and normalized record | ATT&CK view |
+| :---: | :---: |
+| [![Timeline beside normalized JSON](docs/images/timeline.png)](docs/images/timeline.png) | [![Techniques grouped by tactic](docs/images/matrix.png)](docs/images/matrix.png) |
+
+## Verify the results
+
+With the server running, open another terminal in the repository root.
+
+```sh
+node scripts/check-demo.mjs
+npm run lint
+npm run build
 ```
 
-### 3. Activate the Environment
+The [demo check](scripts/check-demo.mjs) submits the built-in XML, exports the normalized events as JSONL, replays them and checks both CSV exports. It compares the event records and result counts across both runs. The other commands type-check the project and build the frontend.
 
-```powershell
-.\.venv\Scripts\Activate.ps1
-```
+| Sample run | Valid events | Detection rules loaded | Correlation rules loaded | Findings | Correlations |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| XML and JSONL replay | 12/12 | 12 | 3 | 17 | 9 |
 
-### 4. Install Dependencies
+**How to interpret these numbers.** Multiple rules can match the same event. In this case, the “Successful Logon After Repeated Failures” rule also appears on failed logon records (4625). Check the actual success record (4624) before drawing conclusions. The counts measure dashboard output, not distinct incidents or detection accuracy.
 
-```powershell
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
+## Explore the code
 
-## Usage
+| Area | Implementation |
+| --- | --- |
+| Evidence intake | [API routes](server.ts) accept Windows event XML or normalized JSONL. [Fixtures](server/fixtures.ts) supply the demo case. |
+| Normalization | [Normalizer](server/normalizer.ts) extracts fields and checks records against the [event schema](schemas/normalized_event.schema.json). |
+| Detection | [Detection engine](server/detectionEngine.ts) evaluates [YAML rules](configs/rules). |
+| Correlation | [Correlation engine](server/correlationEngine.ts) groups findings using [correlation rules](configs/correlation_rules). |
+| Analyst workspace | [React dashboard](src/App.tsx) and [ATT&CK matrix](src/components/MitreMatrixView.tsx) present the results. |
 
-### Run the Phase 1 Pipeline
+### Scope and limitations
 
-Example command using a local EVTX evidence file:
+- The dashboard accepts text data. Convert binary EVTX files to event XML before import. The displayed input hash covers the submitted text.
+- Schema validation is reported separately. Invalid records can still reach detection, so review validation errors before interpreting results.
+- The API has a 10 MB JSON request limit. This is a development project for authorized lab investigations.
+- Earlier Python workflows and phase specifications are historical context. The current dashboard runs on Node.js.
 
-```powershell
-python -m src.normalization.pipeline `
-  evidence\Security.evtx `
-  reports\phase1-final\raw\Security.jsonl `
-  reports\phase1-final\normalized\Security.jsonl `
-  --expected-count 27765
-```
+### Contributing
 
-The evidence file and output directories must exist or be created as required by the pipeline.
+For a rule change, include a synthetic example that should match and one that should stay quiet. Include expected event IDs and explain how you checked the result. Keep real evidence, credentials and personal information out of issues and commits.
 
-### Validate Phase 1 Outputs
+No license has been specified.
 
-```powershell
-python tools_validate_phase1.py `
-  --json-output reports\phase1-final\validation-summary.json
-```
-
-### Run the Test Suite
-
-```powershell
-python -m pytest -v
-```
-
-Test results should be verified in the local environment before being reported as passing.
-
-## Detection Rules
-
-The repository includes twelve Windows security detection rule configurations covering scenarios such as:
-
-- Repeated failed logon attempts.
-- Successful logon following failed attempts.
-- Suspicious process execution.
-- Suspicious PowerShell activity.
-- User account creation.
-- Group membership changes.
-- Scheduled task creation.
-- Audit policy modification.
-- Special privilege assignment.
-- PowerShell module logging.
-- Security audit log clearing.
-
-Correlation rule configurations are also included under `configs/correlation_rules/`.
-
-## Evidence Handling and Security
-
-Digital forensic evidence must be handled carefully to preserve integrity and traceability.
-
-The project follows these principles:
-
-- Original EVTX evidence should be treated as immutable.
-- Source SHA-256 hashes should be calculated to help verify file integrity.
-- Raw and normalized records should retain source provenance.
-- Investigation outputs should be reproducible where possible.
-- Raw forensic evidence should not be committed to the public source repository.
-- Generated investigation reports should not be committed to the public source repository.
-- SHA-256 verification alone does not constitute a complete chain-of-custody process.
-
-### Local Evidence Directories
-
-| Directory | Purpose |
-|---|---|
-| `evidence/` | Original or working copies of EVTX evidence |
-| `reports/` | Generated investigation outputs and validation reports |
-
-These directories and EVTX files are excluded from normal Git commits through `.gitignore`.
-
-Never upload confidential logs, personal information, credentials, private keys, or sensitive forensic evidence to a public repository.
-
-## Testing and Validation
-
-The repository contains:
-
-- Unit tests.
-- Normalization tests.
-- Detection engine tests.
-- Pipeline integration tests.
-- Negative tests.
-- Synthetic XML fixtures.
-- Expected normalized JSON outputs.
-
-Historical project documentation reports earlier test results. These results should be treated as historical until independently reproduced against the current checkout.
-
-## Current Limitations
-
-- Windows live collection requires a compatible Windows environment and appropriate permissions.
-- Detection results depend on the available event fields and configured rules.
-- The project does not automatically configure Windows audit policies.
-- Sysmon configuration and collection are not implemented.
-- Sigma rule parsing is not implemented.
-- Phase 3 specifications do not imply completed Phase 3 functionality.
-- Production readiness requires further security, reliability, and operational validation.
-
-## Development Roadmap
-
-Future development may include:
-
-1. Correlation engine integration and validation.
-2. Investigation timeline generation.
-3. Advanced detection capabilities.
-4. Improved reporting and export functionality.
-5. Case management.
-6. Analyst dashboard.
-7. Expanded automated testing.
-8. Deployment and operational improvements.
-
-Refer to `DEVELOPMENT_ROADMAP.md` and `docs/` for detailed project planning and technical specifications.
-
-## Contributing
-
-Contributions, bug reports, and suggestions are welcome.
-
-When contributing:
-
-1. Create a separate feature branch.
-2. Keep changes focused and documented.
-3. Add or update tests where appropriate.
-4. Do not include raw forensic evidence or sensitive information.
-5. Verify changes before submitting a pull request.
-
-## Disclaimer
-
-WLI & DFP is a software development and digital forensics learning project. It is intended for authorized security investigation, research, and educational use.
-
-It should not be considered a fully validated enterprise SIEM or a complete production-ready digital forensics platform.
-
-## License
-
-A license has not yet been specified. Until a license is added, the repository should not be assumed to grant permission for unrestricted reuse or redistribution.
-
----
-
-**Project:** Windows Log Investigation & Digital Forensics Platform
-**Repository:** https://github.com/mrmxpolit-debug/windows-log-investigation
-**Primary Language:** Python
+Maintained by [Mr.M](https://github.com/mrmxpolit-debug).
