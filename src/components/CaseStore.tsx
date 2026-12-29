@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { ForensicWorkspace } from './ForensicWorkspace';
 
 type SavedCase = {
   id:string; name:string; created:string; bytes:number; sha256:string; error?:string;
@@ -13,6 +14,7 @@ export function CaseStore({api,role}:{api:RequestApi;role:string}) {
   const [message,setMessage] = useState('');
   const [metrics,setMetrics] = useState<Record<string,number>>({});
   const [expected,setExpected] = useState('');
+  const [selected,setSelected] = useState<string|null>(null);
   const refresh = useCallback(async (cursor='')=>{
     const status = await api('/api/metrics');
     if (!status.ok) throw Error('Monitoring unavailable. Check your access.');
@@ -96,10 +98,11 @@ export function CaseStore({api,role}:{api:RequestApi;role:string}) {
           <strong>{item.name}</strong> · {item.created} · {item.bytes} bytes
           <p>{item.events_valid} valid · {item.events_malformed} rejected · {item.findings} findings · {item.correlations} correlations · {item.links} links</p>
           <p className="font-mono text-xs text-slate-300">SHA-256 {item.sha256}</p>
-          <div className="flex gap-2">{['verify','input','results'].map(part=>
+          <div className="flex flex-wrap gap-2"><button className={button} onClick={()=>setSelected(old=>old===item.id?null:item.id)}>{selected===item.id?'Close workspace':'Open investigation'}</button>{['verify','input','results'].map(part=>
             <button key={part} className={button} disabled={busy} onClick={()=>task(()=>read(item,part))}>
               {part==='verify'?'Verify integrity':'Download '+part}
             </button>)}</div>
+          {selected===item.id&&<ForensicWorkspace key={item.id} api={api} role={role} id={item.id}/>}
         </>}
       </article>)}
       {next && <button className={button} disabled={busy} onClick={()=>task(()=>refresh(next))}>Load more</button>}

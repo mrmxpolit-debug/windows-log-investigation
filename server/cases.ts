@@ -8,6 +8,7 @@ import { join, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { metrics } from './security.ts';
+import { installForensics } from './forensics.ts';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 class CaseError extends Error {
@@ -149,6 +150,7 @@ export function installCases(app:Express) {
       fail(res,err);
     } finally { metrics.active--; }
   });
+  installForensics(app,{dir,manifest,sign,audit,mismatch,fail});
   app.get('/api/cases/:id/:part',async (req,res)=>{
     const {id,part} = req.params;
     let download: Awaited<ReturnType<typeof open>> | undefined;
