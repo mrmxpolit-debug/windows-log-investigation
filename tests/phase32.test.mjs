@@ -86,7 +86,7 @@ test('production HTTP, dashboard routes, mixed evidence and exports', {timeout: 
     assert.match(await (await fetch(url + path)).text(), /id="root"/);
   }
   const health = await (await fetch(url + '/api/health',{headers:auth})).json();
-  assert.equal(health.detection_rules, 12);
+  assert.equal(health.detection_rules, 14);
   assert.equal(health.correlation_rules, 3);
   const malformed = await post('investigate/xml', {xml:'<Event><System></Event>'});
   assert.equal(malformed.status, 400);

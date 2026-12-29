@@ -1,0 +1,27 @@
+id: win-sec-0014
+title: Windows User Account Enabled
+description: >
+  Detects Security-Auditing event 4722. Account enablement may restore
+  previously disabled access; verify the initiating user, target account
+  and authorization before treating the finding as malicious.
+rule_class: persistence
+severity: medium
+confidence: possible
+source_mode: offline_evtx
+is_active: true
+conditions:
+  and:
+    - {field: event_id, operator: "==", value: "4722"}
+    - {field: channel, operator: "==", value: "Security"}
+    - {field: provider, operator: "==", value: "Microsoft-Windows-Security-Auditing"}
+mitre:
+  tactic: Persistence
+  technique_id: T1098
+  technique_name: Account Manipulation
+metadata:
+  author: Windows Log Investigation Platform
+  version: 1.0.0
+  tags: [persistence, account_management]
+  log_source: Security
+  event_id: [4722]
+  references: [https://attack.mitre.org/techniques/T1098/]

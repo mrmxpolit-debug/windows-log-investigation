@@ -10,7 +10,7 @@ test('batch validation preserves individual rule matches and error counts', () =
   const input = fixture();
   const events = [...input, ...input, null, { ...input[0], source_file:' ' }];
   const result = runDetectionEngine(events, rules);
-  assert.equal(result.results.length, 12);
+  assert.equal(result.results.length, 14);
   for (const [i,rule] of rules.entries()) {
     const reference = evaluateRule(rule, events);
     const actual = result.results[i];

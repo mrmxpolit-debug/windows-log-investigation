@@ -124,7 +124,7 @@ async function startServer() {
   app.get('/api/health', (_req, res) => {
     const detectionRules = loadDetectionRules();
     const correlationRules = loadCorrelationRules();
-    const ready = detectionRules.length >= 12 && correlationRules.length >= 3;
+    const ready = detectionRules.length >= 14 && correlationRules.length >= 3;
     res.status(ready ? 200 : 503).json({
       status: ready ? 'ok' : 'degraded',
       platform: 'Windows Log Investigation & Digital Forensics Platform',

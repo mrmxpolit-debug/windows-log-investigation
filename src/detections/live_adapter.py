@@ -32,7 +32,6 @@ import json
 import logging
 import sys
 import time
-import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -78,8 +77,6 @@ if sys.platform != "win32":
 
 try:
     import win32evtlog  # type: ignore[import-untyped]
-    import win32evtlogutil  # type: ignore[import-untyped]
-    import win32con  # type: ignore[import-untyped]
 
     _WIN32_AVAILABLE = True
 except ImportError:
@@ -112,211 +109,17 @@ from src.detections.models import (
 # Event XML normalization (live mode)
 # ---------------------------------------------------------------------------
 
-_NS = {"e": "http://schemas.microsoft.com/win/2004/08/events/event"}
+from src.detections.live_xml import normalize_live_xml, query_channel
 
 
-def _normalize_live_event(
-    xml_text: str,
-    source_channel: str,
-    collection_sha256: str,
-) -> Optional[Dict[str, Any]]:
-    """Parse a live event XML string into the Phase 1 normalized shape.
-
-    Returns ``None`` if parsing fails.  The ``source_file`` is set to the
-    channel name and ``source_sha256`` is a deterministic digest of the
-    live collection session (channel + start timestamp).  This satisfies
-    the schema pattern ``^[0-9a-fA-F]{64}$`` while clearly distinguishing
-    live-collected telemetry from file-backed evidence.
-    """
-    try:
-        root = ET.fromstring(xml_text)
-    except ET.ParseError as exc:
-        log.warning("Failed to parse event XML: %s", exc)
-        return None
-
-    def _find_text(path: str) -> Optional[str]:
-        el = root.find(path, _NS)
-        if el is None:
-            return None
-        text = (el.text or "").strip()
-        return text or None
-
-    def _find_attr(path: str, attr: str) -> Optional[str]:
-        el = root.find(path, _NS)
-        if el is None:
-            return None
-        val = el.get(attr, "").strip()
-        return val or None
-
-    event_id_raw = _find_text("e:System/e:EventID")
-    record_id_raw = _find_text("e:System/e:EventRecordID")
-    timestamp_raw = _find_attr("e:System/e:TimeCreated", "SystemTime")
-    provider = _find_attr("e:System/e:Provider", "Name")
-    channel_text = _find_text("e:System/e:Channel") or source_channel
-    computer = _find_text("e:System/e:Computer")
-    user_sid = _find_attr("e:System/e:Security", "UserID")
-
-    # Parse timestamp
-    timestamp_utc = None
-    if timestamp_raw:
-        try:
-            dt = datetime.fromisoformat(
-                timestamp_raw.replace("Z", "+00:00")
-            )
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            timestamp_utc = dt.isoformat()
-        except ValueError:
-            pass
-
-    # Extract EventData
-    event_data: Dict[str, Any] = {}
-    data_root = root.find("e:EventData", _NS)
-    if data_root is not None:
-        for data_el in data_root:
-            name = data_el.get("Name", "")
-            value = (data_el.text or "").strip()
-            if name in event_data:
-                existing = event_data[name]
-                if not isinstance(existing, list):
-                    event_data[name] = [existing]
-                event_data[name].append(value)
-            else:
-                event_data[name] = value
-
-    # Extract common fields from event_data
-    user_name = event_data.get("TargetUserName") or event_data.get(
-        "SubjectUserName"
-    )
-    domain = event_data.get("TargetDomainName") or event_data.get(
-        "SubjectDomainName"
-    )
-    process_path = event_data.get("NewProcessName") or event_data.get(
-        "ProcessName"
-    )
-    process_name = Path(process_path).name if process_path else None
-    process_id = event_data.get("NewProcessId") or event_data.get("ProcessId")
-    parent_process_id = event_data.get("ProcessId")
-    command_line = event_data.get("CommandLine") or event_data.get(
-        "ProcessCommandLine"
-    )
-
-    return {
-        "event_id": event_id_raw,
-        "record_id": record_id_raw,
-        "timestamp": timestamp_raw,
-        "timestamp_utc": timestamp_utc,
-        "provider": provider,
-        "channel": channel_text,
-        "computer": computer,
-        "host": computer.lower() if computer else None,
-        "user_sid": user_sid,
-        "user_name": user_name if isinstance(user_name, str) else None,
-        "domain": domain if isinstance(domain, str) else None,
-        "process_name": process_name,
-        "process_path": process_path if isinstance(process_path, str) else None,
-        "process_id": process_id if isinstance(process_id, str) else None,
-        "parent_process_id": (
-            parent_process_id if isinstance(parent_process_id, str) else None
-        ),
-        "command_line": command_line if isinstance(command_line, str) else None,
-        "event_data": event_data,
-        "user_data": None,
-        "source_file": source_channel,
-        "source_sha256": collection_sha256,
-    }
+def _normalize_live_event(xml_text: str, source_channel: str, collection_sha256: str):
+    return normalize_live_xml(xml_text, source_channel, collection_sha256)
 
 
-# ---------------------------------------------------------------------------
-# Channel reader
-# ---------------------------------------------------------------------------
-
-
-def _read_channel_events(
-    channel: str,
-    max_events: int,
-    collection_sha256: str,
-) -> List[Dict[str, Any]]:
-    """Read up to *max_events* events from a Windows Event Log channel.
-
-    Args:
-        channel: Windows Event Log channel name (e.g. "Security",
-            "Microsoft-Windows-PowerShell/Operational").
-        max_events: Maximum number of events to read.  Set to a
-            reasonable bound to prevent uncontrolled collection.
-        collection_sha256: Deterministic SHA-256 digest identifying the
-            live collection session (channel + start timestamp).
-
-    Returns:
-        A list of normalized event dicts.
-
-    Raises:
-        ImportError: When pywin32 is not available.
-        PermissionError: When access to the channel is denied.
-        RuntimeError: For other Windows API errors.
-    """
+def _read_channel_events(channel: str, max_events: int, collection_sha256: str):
     if not _WIN32_AVAILABLE:
-        raise ImportError(
-            "pywin32 is required for live event collection. "
-            "Install with: pip install pywin32"
-        )
-
-    events: List[Dict[str, Any]] = []
-
-    try:
-        hand = win32evtlog.OpenEventLog(None, channel)
-    except Exception as exc:
-        exc_str = str(exc)
-        if "5" in exc_str or "access" in exc_str.lower() or "denied" in exc_str.lower():
-            raise PermissionError(
-                f"Access denied reading channel {channel!r}. "
-                "Ensure the process has the required privileges."
-            ) from exc
-        raise RuntimeError(
-            f"Failed to open event log channel {channel!r}: {exc}"
-        ) from exc
-
-    try:
-        flags = (
-            win32evtlog.EVENTLOG_BACKWARDS_READ
-            | win32evtlog.EVENTLOG_SEQUENTIAL_READ
-        )
-        while len(events) < max_events:
-            try:
-                raw_events = win32evtlog.ReadEventLog(hand, flags, 0)
-            except Exception as exc:
-                log.warning("Error reading events from %s: %s", channel, exc)
-                break
-
-            if not raw_events:
-                break  # No more events
-
-            for raw_event in raw_events:
-                if len(events) >= max_events:
-                    break
-                try:
-                    xml_text = win32evtlogutil.SafeFormatMessage(
-                        raw_event, channel
-                    )
-                except Exception:
-                    # Fallback: use StringInserts if available
-                    xml_text = None
-
-                if xml_text:
-                    normalized = _normalize_live_event(xml_text, channel, collection_sha256)
-                    if normalized:
-                        events.append(normalized)
-    except PermissionError:
-        raise
-    except Exception as exc:
-        log.error("Unexpected error reading channel %s: %s", channel, exc)
-    finally:
-        try:
-            win32evtlog.CloseEventLog(hand)
-        except Exception:
-            pass
-
-    return events
+        raise ImportError("pywin32 is required for live event collection")
+    return query_channel(win32evtlog, channel, max_events, collection_sha256)
 
 
 # ---------------------------------------------------------------------------
@@ -356,6 +159,8 @@ def run_live_detection(
             "pywin32 is required. Install with: pip install pywin32"
         )
 
+    if not isinstance(max_events_per_channel, int) or isinstance(max_events_per_channel, bool) or not 1 <= max_events_per_channel <= 200_000:
+        raise ValueError("max_events_per_channel must be between 1 and 200000")
     t_start = time.monotonic()
 
     # Load rules
@@ -431,7 +236,8 @@ def run_live_detection(
         "rules_loaded": len(registry),
         "total_events_collected": len(all_events),
         "total_findings": sum(len(r.findings) for r in results),
-        "total_errors": sum(len(r.errors) for r in results),
+        "collection_errors": sum(count < 0 for count in channel_counts.values()),
+        "total_errors": sum(len(r.errors) for r in results) + sum(count < 0 for count in channel_counts.values()),
         "elapsed_seconds": round(elapsed, 3),
         "rule_stats": [
             {

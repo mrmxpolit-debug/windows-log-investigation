@@ -33,7 +33,7 @@ def dataset():
             data = dict(TargetUserName='alice', **(extra[0] if extra else {}))
             records.append(dict(base, record_id=f'{i}-{j}', event_id=event_id, timestamp=ts,
                                 timestamp_utc=ts, host=f'host-{i}', computer=f'host-{i}',
-                                event_data=data, process_path=data.get('NewProcessName')))
+                                event_data=data, process_path=data.get('NewProcessName'), **(extra[1] if len(extra)>1 else {})))
     return cases, records
 
 

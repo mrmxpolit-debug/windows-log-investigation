@@ -1228,9 +1228,9 @@ mitre:
 
 
 class TestWindowsDetectionRules:
-    """Verify that all 12 production Windows detection rules load correctly."""
+    """Verify that all 14 production Windows detection rules load correctly."""
 
-    def test_all_12_rules_load(self):
+    def test_all_14_rules_load(self):
         rules = load_rules_from_directory(RULES_DIR)
         # Exclude RULE_FORMAT.md (not a rule) — it won't be loaded
         rule_ids = {r.id for r in rules}
@@ -1238,6 +1238,7 @@ class TestWindowsDetectionRules:
             "win-sec-0001", "win-sec-0002", "win-sec-0003", "win-sec-0004",
             "win-sec-0005", "win-sec-0006", "win-sec-0007", "win-sec-0008",
             "win-sec-0009", "win-sec-0010", "win-sec-0011", "win-sec-0012",
+            "win-sec-0013", "win-sec-0014",
         }
         assert expected_ids == rule_ids, (
             f"Expected {expected_ids}, got {rule_ids}. "

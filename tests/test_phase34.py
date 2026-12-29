@@ -35,7 +35,7 @@ def test_evaluation_denominators():
 
 def test_case_inventory():
     cases, records = dataset()
-    assert len({row[0] for row in cases}) == len(cases) == 28
+    assert len({row[0] for row in cases}) == len(cases) == 30
     assert len({r["record_id"] for r in records}) == len(records)
     assert all(type(case[1]) is bool for case in cases)
 

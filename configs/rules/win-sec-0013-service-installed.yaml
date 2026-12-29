@@ -1,0 +1,27 @@
+id: win-sec-0013
+title: Windows Service Installed
+description: >
+  Detects Service Control Manager event 7045 in the System channel.
+  A new service can be legitimate or used for persistence. Review service name,
+  executable path, account and approved change records before deciding.
+rule_class: persistence
+severity: medium
+confidence: possible
+source_mode: offline_evtx
+is_active: true
+conditions:
+  and:
+    - {field: event_id, operator: "==", value: "7045"}
+    - {field: channel, operator: "==", value: "System"}
+    - {field: provider, operator: "==", value: "Service Control Manager"}
+mitre:
+  tactic: Persistence
+  technique_id: T1543.003
+  technique_name: Windows Service
+metadata:
+  author: Windows Log Investigation Platform
+  version: 1.0.0
+  tags: [persistence, service_installation]
+  log_source: System
+  event_id: [7045]
+  references: [https://attack.mitre.org/techniques/T1543/003/]
